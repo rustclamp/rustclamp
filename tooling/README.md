@@ -73,7 +73,8 @@ fails stops the rest. All manifests depend on the RustClamp facade from crates.i
 In a `--web` project, `clamp make:migration NAME` and `make:seeder NAME` add
 files that `build.rs` picks up; `make:controller`, `make:middleware`,
 `make:request` (a validated form struct) and `make:model` (a
-`#[derive(Model)]` struct) write `app/http/...` or `app/models/...`, and
+`#[derive(Model)]` struct) write `app/http/...` or `app/models/...`,
+`make:policy` writes `app/policies/...` (a deny-by-default `Policy<Model>`), and
 `make:command` writes `app/console/...` (run with `cargo run -- NAME`); each adds the
 module to the map in `app/lib.rs` and prints the route, kernel or `commands` line to add.
 `NAME` is snake_case or UpperCamelCase (`PostController` becomes

@@ -4,6 +4,17 @@
 
 ### Added
 
+- Authorization (#200): `web::auth::Policy<M>` per model (`view`, `update`,
+  `delete`, and `ability` for any other name) and named gates, both in a
+  `web::auth::Gate` shared as router state. `request.authorize("update",
+  &post)?` and `request.authorize_gate("admin")?` return `web::Forbidden`,
+  which a handler answers `403`: JSON in `json_errors` routes, the error page
+  otherwise, and still hidden as `404` unless `reveal_forbidden()` (a JSON 403
+  now stays JSON when hidden). `request.can` and `can_gate` answer as `bool`;
+  `auth::can("admin")` is the route middleware. A model without a policy, an
+  undefined gate, a missing `Gate` and guests are denied. `clamp make:policy
+  NAME` writes `app/policies/{name}_policy.rs`. The `Result` handler impl now
+  needs a `'static` error type.
 - `Query::upsert_many(columns, rows, unique_by, update, only_if_changed)`
   (#188, #190): many rows as `insert_many` does, with `ON CONFLICT
   (unique_by) DO UPDATE SET col = excluded.col`, or `DO NOTHING` when

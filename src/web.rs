@@ -86,7 +86,8 @@ struct Route {
 
 /// What a handler may return: a [`Response`], or a [`Result`] whose error is
 /// logged with the request's method and path and answered with `500`, as an
-/// uncaught exception is in Laravel. So a handler can use `?`:
+/// uncaught exception is in Laravel; a [`Forbidden`] error is answered `403`
+/// instead. So a handler can use `?`:
 ///
 /// ```
 /// use rustclamp::web::{self, Request, Response, Router};
@@ -111,10 +112,11 @@ impl IntoResponse for Response {
     }
 }
 
-impl<T: IntoResponse, E: std::fmt::Display> IntoResponse for std::result::Result<T, E> {
+impl<T: IntoResponse, E: std::fmt::Display + 'static> IntoResponse for std::result::Result<T, E> {
     fn into_response(self, request: &Request) -> Response {
         match self {
             Ok(response) => response.into_response(request),
+            Err(problem) if Forbidden::is(&problem) => error(403),
             Err(problem) => {
                 Log::error(format_args!(
                     "{} {}: {problem}",
@@ -126,7 +128,35 @@ impl<T: IntoResponse, E: std::fmt::Display> IntoResponse for std::result::Result
     }
 }
 
-/// A handler's result: any error converts with `?` and answers `500`.
+/// The error a refused request returns with `?`, such as from
+/// `Request::authorize` with the `auth` feature: the handler answers `403`,
+/// not `500`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Forbidden;
+
+impl std::fmt::Display for Forbidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("forbidden")
+    }
+}
+
+impl std::error::Error for Forbidden {}
+
+impl Forbidden {
+    /// Whether `problem` is a `Forbidden`, as is or boxed by `?`.
+    fn is(problem: &dyn std::any::Any) -> bool {
+        problem.is::<Self>()
+            || problem
+                .downcast_ref::<Box<dyn std::error::Error + Send + Sync>>()
+                .is_some_and(|boxed| boxed.is::<Self>())
+            || problem
+                .downcast_ref::<Box<dyn std::error::Error>>()
+                .is_some_and(|boxed| boxed.is::<Self>())
+    }
+}
+
+/// A handler's result: any error converts with `?` and answers `500`
+/// ([`Forbidden`] answers `403`).
 pub type Result<T = Response> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 type Middleware = Arc<dyn Fn(&Request, Next) -> Response + Send + Sync>;
 
@@ -433,8 +463,13 @@ impl Router {
             // disguised 404 matches a real one down to its headers. Cookies
             // go: a URL that matches no route never runs session middleware,
             // so a session cookie would give the page away. A refused request
-            // never moved the session, so nothing is lost.
-            let mut hidden = self.finish(error(404));
+            // never moved the session, so nothing is lost. A JSON 403 (from a
+            // `json_errors` group) stays JSON.
+            let mut hidden = if response.content_type == "application/problem+json" {
+                problem_page(error(404))
+            } else {
+                self.finish(error(404))
+            };
             hidden.headers = response
                 .headers
                 .into_iter()
