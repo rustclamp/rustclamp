@@ -44,6 +44,8 @@ mail = ["config", "db", "log", "dep:rustls", "dep:webpki-roots"]
 auth = ["web", "db", "crypto"]
 # Optional Markdown to HTML that is safe to print (`rustclamp::web::markdown`).
 markdown = ["web", "dep:pulldown-cmark"]
+# Optional OpenAPI 3.1 document of the routes (`Router::openapi`, #199).
+openapi = ["web"]
 # Optional `regex:NAME` validation rule with linear-time patterns (`web::Patterns`, ADR 0033).
 regex = ["web", "dep:regex"]
 # Optional bounded in-process cache (`rustclamp::cache`).

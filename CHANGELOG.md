@@ -25,6 +25,14 @@
   columns hold. It reads that text, RFC 3339, Postgres `timestamp` and
   `timestamptz` output with any offset (`+02`, `+05:30`), a bare `date`
   (midnight UTC) and Unix seconds in an integer column.
+- `openapi` feature (#199): an OpenAPI 3.1 document read from the router.
+  `Router::openapi_json(title, version)` lists every route with its method,
+  path parameters (`{id:u64}` as an integer), the form body its
+  `Router::rules(RULES)` declare (types, formats, lengths, `in:` enums,
+  required fields, uploads as `multipart/form-data`) and problem JSON errors
+  for `json_errors` routes. `Router::openapi("/openapi.json", title, version)`
+  serves it; `cargo run -- openapi` and `clamp inspect --openapi` print it
+  (title from `APP_NAME`, version from `APP_VERSION`). No new dependency.
 
 ### Changed
 
