@@ -1,5 +1,6 @@
 //! Command-line interface for resolved Clamp process inspection.
 
+mod deploy;
 mod envfile;
 mod make;
 mod mcp;
@@ -312,6 +313,9 @@ fn run(args: Vec<String>) -> Result<u8, String> {
     if command == "dev" {
         return dev();
     }
+    if command == "deploy" {
+        return deploy::command(&args[1..]);
+    }
     if ["check", "test", "build", "run"].contains(&command) {
         let status = Command::new("cargo")
             .arg(command)
@@ -429,7 +433,7 @@ fn inspection(
 }
 
 fn usage() -> &'static str {
-    "Usage:\n  clamp init <project-name> [--blank|--app|--web|--vue|--react|--tui|--package|--profile cli,service,worker]\n  clamp <inspect|tree|graph|why|doctor> FILE [MODULE] [--process ID] [--json]\n  clamp mcp\n  clamp dev\n  clamp make:migration NAME | make:seeder NAME | make:controller NAME | make:middleware NAME | make:request NAME | make:model NAME | make:command NAME\n  clamp migrate | migrate:rollback | migrate:status | db:seed\n  clamp key:generate [--force]\n  clamp env:encrypt | env:decrypt [--key=KEY] [--env=NAME] [--force]\n  clamp self-update\n  clamp --version\n  clamp <check|test|build|run> [Cargo arguments]\n\nCreate a RustClamp blank, app, web (plain, Vue or React) or TUI scaffold, a package or a combination of profiles, inspect a resolved projection (also as an MCP server over stdio), run Procfile.dev concurrently, make migrations, seeders, controllers, middleware, form requests, models and console commands, run database commands, manage APP_KEY and encrypted .env files, reinstall clamp, or run a Cargo command."
+    "Usage:\n  clamp init <project-name> [--blank|--app|--web|--vue|--react|--tui|--package|--profile cli,service,worker]\n  clamp <inspect|tree|graph|why|doctor> FILE [MODULE] [--process ID] [--json]\n  clamp mcp\n  clamp dev\n  clamp deploy [--yes] [--dry-run]\n  clamp make:migration NAME | make:seeder NAME | make:controller NAME | make:middleware NAME | make:request NAME | make:model NAME | make:command NAME\n  clamp migrate | migrate:rollback | migrate:status | db:seed\n  clamp key:generate [--force]\n  clamp env:encrypt | env:decrypt [--key=KEY] [--env=NAME] [--force]\n  clamp self-update\n  clamp --version\n  clamp <check|test|build|run> [Cargo arguments]\n\nCreate a RustClamp blank, app, web (plain, Vue or React) or TUI scaffold, a package or a combination of profiles, inspect a resolved projection (also as an MCP server over stdio), run Procfile.dev concurrently, deploy a release to a server over SSH, make migrations, seeders, controllers, middleware, form requests, models and console commands, run database commands, manage APP_KEY and encrypted .env files, reinstall clamp, or run a Cargo command."
 }
 
 fn create_application(root: &std::path::Path) -> Result<(), String> {
