@@ -159,9 +159,43 @@ fn run(args: Vec<String>) -> Result<u8, String> {
             .map_err(|error| format!("cannot start cargo: {error}"))?;
         return Ok(status.code().unwrap_or(1).clamp(0, 255) as u8);
     }
+    if command == "new" {
+        let project = args.get(1).ok_or("new requires a project name or path")?;
+        let interactive = match &args[2..] {
+            [] => io::stdin().is_terminal(),
+            [flag] if flag == "--no-interaction" => false,
+            _ => return Err("usage: clamp new NAME [--no-interaction]".into()),
+        };
+        if !interactive && args.len() == 2 {
+            println!("stdin is not a terminal; using the defaults");
+        }
+        let answers = new_answers(&mut io::stdin().lock(), interactive)?;
+        let init = new_command(project, &answers);
+        let code = run(init.clone())?;
+        println!("Equivalent command: clamp {}", init.join(" "));
+        return Ok(code);
+    }
     if command == "init" {
         let project = args.get(1).ok_or("init requires a project name or path")?;
-        let flags: Vec<&str> = args[2..].iter().map(String::as_str).collect();
+        let mut flags: Vec<&str> = args[2..].iter().map(String::as_str).collect();
+        // `--features a,b` adds facade features to any template or profile.
+        let mut extra = Vec::new();
+        if let Some(at) = flags.iter().position(|flag| *flag == "--features") {
+            let list = flags
+                .get(at + 1)
+                .ok_or("--features needs a list, such as auth,queue")?;
+            for feature in list.split(',').map(str::trim) {
+                if feature.is_empty()
+                    || !feature
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                {
+                    return Err(format!("invalid feature name {feature:?}"));
+                }
+                extra.push(feature.to_owned());
+            }
+            flags.drain(at..at + 2);
+        }
         let (template, frontend) = match flags.as_slice() {
             [] | ["--blank"] | ["--template", "blank" | "hello-world"] => ("blank", None),
             ["--app"] | ["--template", "app" | "application"] => ("app", None),
@@ -173,7 +207,7 @@ fn run(args: Vec<String>) -> Result<u8, String> {
             ["--profile", _] => ("profile", None),
             _ => {
                 return Err(
-                    "usage: clamp init NAME [--blank|--app|--web|--vue|--react|--tui|--package|--profile cli,service,worker]"
+                    "usage: clamp init NAME [--blank|--app|--web|--vue|--react|--tui|--package|--profile cli,service,worker] [--features a,b]"
                         .into(),
                 );
             }
@@ -200,18 +234,20 @@ fn run(args: Vec<String>) -> Result<u8, String> {
         }
         fs::create_dir_all(root.join("src"))
             .map_err(|error| format!("cannot create project directory: {error}"))?;
-        let features = match template {
-            "web" => ", features = [\"web\", \"db\", \"crypto\"]".to_owned(),
-            "package" => ", features = [\"web\"]".to_owned(),
-            "profile" => {
-                let features: std::collections::BTreeSet<_> =
-                    profiles.iter().flat_map(|profile| profile.2).collect();
-                match features.len() {
-                    0 => String::new(),
-                    _ => format!(", features = {:?}", Vec::from_iter(features)),
-                }
-            }
-            _ => String::new(),
+        let mut features: std::collections::BTreeSet<&str> = match template {
+            "web" => ["web", "db", "crypto"].into(),
+            "package" => ["web"].into(),
+            "profile" => profiles
+                .iter()
+                .flat_map(|profile| profile.2)
+                .copied()
+                .collect(),
+            _ => Default::default(),
+        };
+        features.extend(extra.iter().map(String::as_str));
+        let features = match features.len() {
+            0 => String::new(),
+            _ => format!(", features = {:?}", Vec::from_iter(features)),
         };
         fs::write(
             root.join("Cargo.toml"),
@@ -429,7 +465,7 @@ fn inspection(
 }
 
 fn usage() -> &'static str {
-    "Usage:\n  clamp init <project-name> [--blank|--app|--web|--vue|--react|--tui|--package|--profile cli,service,worker]\n  clamp <inspect|tree|graph|why|doctor> FILE [MODULE] [--process ID] [--json]\n  clamp mcp\n  clamp dev\n  clamp make:migration NAME | make:seeder NAME | make:controller NAME | make:middleware NAME | make:request NAME | make:model NAME | make:command NAME\n  clamp migrate | migrate:rollback | migrate:status | db:seed\n  clamp key:generate [--force]\n  clamp env:encrypt | env:decrypt [--key=KEY] [--env=NAME] [--force]\n  clamp self-update\n  clamp --version\n  clamp <check|test|build|run> [Cargo arguments]\n\nCreate a RustClamp blank, app, web (plain, Vue or React) or TUI scaffold, a package or a combination of profiles, inspect a resolved projection (also as an MCP server over stdio), run Procfile.dev concurrently, make migrations, seeders, controllers, middleware, form requests, models and console commands, run database commands, manage APP_KEY and encrypted .env files, reinstall clamp, or run a Cargo command."
+    "Usage:\n  clamp new <project-name> [--no-interaction]\n  clamp init <project-name> [--blank|--app|--web|--vue|--react|--tui|--package|--profile cli,service,worker] [--features a,b]\n  clamp <inspect|tree|graph|why|doctor> FILE [MODULE] [--process ID] [--json]\n  clamp mcp\n  clamp dev\n  clamp make:migration NAME | make:seeder NAME | make:controller NAME | make:middleware NAME | make:request NAME | make:model NAME | make:command NAME\n  clamp migrate | migrate:rollback | migrate:status | db:seed\n  clamp key:generate [--force]\n  clamp env:encrypt | env:decrypt [--key=KEY] [--env=NAME] [--force]\n  clamp self-update\n  clamp --version\n  clamp <check|test|build|run> [Cargo arguments]\n\nCreate a project by answering questions, or a RustClamp blank, app, web (plain, Vue or React) or TUI scaffold, a package or a combination of profiles, inspect a resolved projection (also as an MCP server over stdio), run Procfile.dev concurrently, make migrations, seeders, controllers, middleware, form requests, models and console commands, run database commands, manage APP_KEY and encrypted .env files, reinstall clamp, or run a Cargo command."
 }
 
 fn create_application(root: &std::path::Path) -> Result<(), String> {
@@ -796,6 +832,83 @@ fn profiles(list: &str) -> Result<Vec<&'static Profile>, String> {
         .collect())
 }
 
+/// `clamp new` questions as (prompt, choices); the first choice is the default.
+/// Profile takes a comma list and is only asked without a frontend, since
+/// `--vue`/`--react` is a template and profiles can't be combined with one.
+const NEW_QUESTIONS: &[(&str, &[&str])] = &[
+    ("Frontend", &["none", "vue", "react"]),
+    ("Profile (comma list)", &["service", "cli", "worker"]),
+    ("Database", &["sqlite", "postgres", "none"]),
+    ("Auth (login, users, roles)", &["no", "yes"]),
+    ("Queue (background jobs)", &["no", "yes"]),
+    ("Mail (SMTP)", &["no", "yes"]),
+];
+
+/// One answer per [`NEW_QUESTIONS`] entry. Without `interactive` (or at end
+/// of input) every answer is the default, so piped or CI runs never block.
+fn new_answers(input: &mut impl io::BufRead, interactive: bool) -> Result<Vec<String>, String> {
+    let mut answers: Vec<String> = Vec::new();
+    for (index, (prompt, choices)) in NEW_QUESTIONS.iter().enumerate() {
+        if index == 1 && answers[0] != "none" {
+            answers.push(String::new());
+            continue;
+        }
+        let mut answer = choices[0].to_owned();
+        if !interactive {
+            answers.push(answer);
+            continue;
+        }
+        loop {
+            print!("{prompt} [{}] ({}): ", choices.join("/"), choices[0]);
+            io::stdout()
+                .flush()
+                .map_err(|error| format!("cannot write prompt: {error}"))?;
+            let mut line = String::new();
+            let read = input
+                .read_line(&mut line)
+                .map_err(|error| format!("cannot read answer: {error}"))?;
+            let line = line.trim().to_ascii_lowercase();
+            if read == 0 || line.is_empty() {
+                break;
+            }
+            let valid = match index {
+                1 => profiles(&line).is_ok_and(|chosen| !chosen.is_empty()),
+                _ => choices.contains(&line.as_str()),
+            };
+            if valid {
+                answer = line;
+                break;
+            }
+            println!("choose from {}", choices.join(", "));
+        }
+        answers.push(answer);
+    }
+    Ok(answers)
+}
+
+/// The `clamp init` arguments that build what [`new_answers`] chose.
+fn new_command(project: &str, answers: &[String]) -> Vec<String> {
+    let mut args = vec!["init".to_owned(), project.to_owned()];
+    match answers[0].as_str() {
+        "none" => args.extend(["--profile".to_owned(), answers[1].clone()]),
+        frontend => args.push(format!("--{frontend}")),
+    }
+    let mut features = Vec::new();
+    // `--vue`/`--react` already bring SQLite through `db`.
+    if answers[2] == "postgres" || (answers[2] == "sqlite" && answers[0] == "none") {
+        features.push(answers[2].as_str());
+    }
+    for (answer, feature) in answers[3..].iter().zip(["auth", "queue", "mail"]) {
+        if answer == "yes" {
+            features.push(feature);
+        }
+    }
+    if !features.is_empty() {
+        args.extend(["--features".to_owned(), features.join(",")]);
+    }
+    args
+}
+
 /// Writes each profile's file, a `main.rs` that picks one by its first
 /// argument, a Procfile running every long-lived one, and a README.
 fn create_profiles(
@@ -986,6 +1099,42 @@ mod tests {
         assert!(human.ends_with("Config keys: APP_KEY, APP_NAME"));
         assert_eq!(machine["config_keys"], json!(["APP_KEY", "APP_NAME"]));
         assert!(!human.contains("hunter2") && !machine.to_string().contains("hunter2"));
+    }
+
+    /// Answers map onto `clamp init` flags; a frontend replaces the profile.
+    #[test]
+    fn new_answers_map_onto_init_flags() {
+        let answers =
+            new_answers(&mut "\nworker,cli\npostgres\nyes\n\nyes\n".as_bytes(), true).unwrap();
+        assert_eq!(
+            new_command("shop", &answers).join(" "),
+            "init shop --profile worker,cli --features postgres,auth,mail"
+        );
+        let answers = new_answers(&mut "react\nsqlite\nno\nyes\nno\n".as_bytes(), true).unwrap();
+        assert_eq!(
+            new_command("shop", &answers).join(" "),
+            "init shop --react --features queue"
+        );
+        // A wrong answer is asked again; end of input keeps the defaults.
+        let answers = new_answers(&mut "svelte\nnone\nnope\n".as_bytes(), true).unwrap();
+        assert_eq!(
+            new_command("shop", &answers).join(" "),
+            "init shop --profile service --features sqlite"
+        );
+    }
+
+    /// Without a terminal (or `--no-interaction`) nothing is read and the
+    /// defaults apply, so `clamp new` never waits on stdin.
+    #[test]
+    fn new_without_a_terminal_uses_the_defaults() {
+        let piped = "react\npostgres\nyes\nyes\nyes\n";
+        let mut input = piped.as_bytes();
+        let answers = new_answers(&mut input, false).unwrap();
+        assert_eq!(input.len(), piped.len(), "stdin must not be read");
+        assert_eq!(
+            new_command("shop", &answers).join(" "),
+            "init shop --profile service --features sqlite"
+        );
     }
 
     /// The welcome page quotes `app/routes/api.rs`; a stale copy sends readers
