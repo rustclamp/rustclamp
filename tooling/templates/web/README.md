@@ -33,6 +33,7 @@ app/                             everything the app is made of; replace it to de
   models/                        data the app works with
   resources/views/               pages (Vite entries); errors/4xx.html and 5xx.html are the error pages
   resources/css, resources/js    Tailwind 4
+  resources/js/broadcast.ts      live channels from rustclamp::broadcast (the `broadcast` feature)
 .env                             this machine's settings (not in git)
 storage/logs/                    written at runtime: app.log
 storage/database.sqlite          the SQLite database, created on first start

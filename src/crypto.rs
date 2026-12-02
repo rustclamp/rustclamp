@@ -69,7 +69,7 @@ pub struct Key([u8; 32]);
 
 impl Key {
     /// The raw key, for signing inside the framework.
-    #[cfg(all(feature = "auth", feature = "mail"))]
+    #[cfg(any(all(feature = "auth", feature = "mail"), feature = "broadcast"))]
     pub(crate) fn bytes(&self) -> &[u8; 32] {
         &self.0
     }
