@@ -52,6 +52,12 @@ ALLOWED = {
         # The optional `cli` feature: clap without default features, keeping
         # std, help, usage and error-context (ADR 0024).
         "anstyle", "clap", "clap_builder", "clap_lex",
+        # Never built (#210): in the coordinated workspace whoami's weak
+        # `web-sys?/std` turns on js-sys's `std`, which names futures-util
+        # without `?`. Metadata reports the weak edge (rust-lang/cargo#10801);
+        # `cargo tree --target all` shows none of these.
+        "futures-core", "futures-io", "futures-macro", "futures-sink",
+        "futures-task", "futures-util", "pin-project-lite", "slab",
     },
     "rustclamp-macros": {"proc-macro2", "quote", "syn", "unicode-ident"},
     "rustclamp-core": set(),
@@ -209,6 +215,15 @@ ALLOWED = {
     'cipher',
     'const-oid',
     'inout',
+    # sqlx-postgres 0.9.1 turns on whoami's `std` (#210): libredox builds only
+    # for Redox, objc2-* only for Apple targets. Its weak `web-sys?/std` is never
+    # built but metadata reports it (rust-lang/cargo#10801), so the web-sys,
+    # wasm-bindgen, js-sys, bumpalo and rustversion entries are listings only.
+    'libredox', 'objc2-core-foundation', 'objc2-system-configuration',
+    'web-sys', 'wasm-bindgen', 'wasm-bindgen-macro', 'wasm-bindgen-macro-support',
+    'wasm-bindgen-shared', 'js-sys', 'bumpalo', 'rustversion',
+    # utf8_iter 1.1 (url -> idna) split its types into utf_types; all targets.
+    'utf_types',
     'allocator-api2',
     'atoi',
     'autocfg',
