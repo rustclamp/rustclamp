@@ -629,12 +629,18 @@ impl Db {
         immediate: bool,
         work: impl FnOnce(&Tx<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        match &self.backend {
+        let frame = AfterCommitFrame::open();
+        let result = match &self.backend {
             #[cfg(feature = "postgres")]
             Backend::Postgres(pool) => postgres_transaction(pool, immediate, work),
             #[cfg(feature = "sqlite")]
             Backend::Sqlite { .. } => self.sqlite_transaction(immediate, work),
+        };
+        // The connection is released by now, so deferred work may use the database.
+        if result.is_ok() {
+            frame.commit();
         }
+        result
     }
 
     #[cfg(feature = "sqlite")]
@@ -1265,6 +1271,101 @@ fn end_transaction<T, E: From<Error>>(
             let _ = connection.execute_batch(abort);
             Err(error)
         }
+    }
+}
+
+/// The work one transaction deferred with [`after_commit`].
+type Deferred = Vec<Box<dyn FnOnce()>>;
+
+thread_local! {
+    /// Work deferred by [`after_commit`], one list per transaction open on
+    /// this thread, innermost last.
+    static AFTER_COMMIT: std::cell::RefCell<Vec<Deferred>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Runs `work` once the transaction open on this thread commits, or at once
+/// when none is. A rollback (an `Err` or a panic out of the transaction's
+/// work) drops it unrun. Inside a nested transaction (a savepoint) it waits
+/// for the outermost one, and is dropped if either rolls back. It runs
+/// after the connection is released, so it may use the database.
+///
+/// "This thread" is the point: a transaction on another `Db` running on the
+/// same thread counts too, and one on another thread does not. Work runs
+/// in memory, so a crash between the commit and the run loses it.
+///
+/// ```
+/// use std::cell::Cell;
+/// use std::rc::Rc;
+/// use rustclamp::config::Config;
+/// use rustclamp::db::{self, Db};
+///
+/// let db = Db::open(&Config::parse("DB_DATABASE=:memory:"));
+/// let ran = Rc::new(Cell::new(0));
+/// let seen = ran.clone();
+/// let _: db::Result<()> = db.transaction(|_| {
+///     db::after_commit(move || seen.set(seen.get() + 1));
+///     Ok(())
+/// });
+/// assert_eq!(ran.get(), 1);
+/// let seen = ran.clone();
+/// let _: db::Result<()> = db.transaction(|_| {
+///     db::after_commit(move || seen.set(seen.get() + 1));
+///     Err(db::Error::new("rolled back"))
+/// });
+/// assert_eq!(ran.get(), 1, "dropped on rollback");
+/// ```
+pub fn after_commit(work: impl FnOnce() + 'static) {
+    let work: Box<dyn FnOnce()> = Box::new(work);
+    let unqueued = AFTER_COMMIT.with(|frames| match frames.borrow_mut().last_mut() {
+        Some(frame) => {
+            frame.push(work);
+            None
+        }
+        None => Some(work),
+    });
+    if let Some(work) = unqueued {
+        work();
+    }
+}
+
+/// One transaction's [`after_commit`] list; dropping it without
+/// [`commit`](Self::commit) (an `Err` or a panic) discards the list.
+struct AfterCommitFrame(usize);
+
+impl AfterCommitFrame {
+    fn open() -> Self {
+        Self(AFTER_COMMIT.with(|frames| {
+            let mut frames = frames.borrow_mut();
+            frames.push(Vec::new());
+            frames.len()
+        }))
+    }
+
+    /// Hands the list to the enclosing transaction, or runs it when this
+    /// was the outermost one.
+    fn commit(self) {
+        let outermost = AFTER_COMMIT.with(|frames| {
+            let mut frames = frames.borrow_mut();
+            let mine = frames.pop().unwrap_or_default();
+            match frames.last_mut() {
+                Some(parent) => {
+                    parent.extend(mine);
+                    None
+                }
+                None => Some(mine),
+            }
+        });
+        std::mem::forget(self);
+        for work in outermost.into_iter().flatten() {
+            work();
+        }
+    }
+}
+
+impl Drop for AfterCommitFrame {
+    fn drop(&mut self) {
+        AFTER_COMMIT.with(|frames| frames.borrow_mut().truncate(self.0 - 1));
     }
 }
 
