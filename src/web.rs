@@ -33,6 +33,7 @@
 #[cfg(feature = "auth")]
 pub mod auth;
 mod form;
+mod lang;
 #[cfg(feature = "markdown")]
 pub mod markdown;
 mod request;
@@ -58,6 +59,7 @@ use crate::log::Log;
 #[cfg(feature = "regex")]
 pub use form::Patterns;
 pub use form::{Form, Invalid};
+pub use lang::{LOCALE, Lang, locale, t};
 pub use request::{MAX_BODY, Request};
 pub use session::{COOKIE, CSRF_FIELD, Session, Sessions, csrf};
 pub use throttle::{Throttle, throttle};
@@ -784,7 +786,8 @@ pub fn security_headers(request: &Request, next: Next) -> Response {
 /// An error page for `status`: the app's built view `errors/{status}`, else
 /// `errors/{class}xx` (such as `errors/4xx`), else a built-in page. In the
 /// app's view, `{{ status }}` and `{{ reason }}` are the code and its reason
-/// phrase, so one `4xx` view serves every client error. An error view that
+/// phrase (`errors.{status}` from [`Lang`] when the locale has it), so one
+/// `4xx` view serves every client error. An error view that
 /// fails to render is logged and the built-in page answers instead.
 ///
 /// While a request is handled, `{{ reference }}` is its
@@ -793,9 +796,10 @@ pub fn security_headers(request: &Request, next: Next) -> Response {
 pub fn error(status: u16) -> Response {
     let public = Path::new(PUBLIC);
     let reference = crate::log::reference().map(|reference| reference.to_string());
+    let reason = translated_reason(status);
     let data = Value::map(&[
         ("status", &status),
-        ("reason", &reason(status)),
+        ("reason", &reason),
         ("reference", &reference.clone().unwrap_or_default()),
     ]);
     for name in [
@@ -816,7 +820,8 @@ pub fn error(status: u16) -> Response {
     }
     match reference {
         Some(reference) if status >= 500 => {
-            page(status, &format!("Reference: <code>{reference}</code>"))
+            let label = escape(&t("errors.reference", &[]));
+            page(status, &format!("{label}: <code>{reference}</code>"))
         }
         _ => page(status, ""),
     }
@@ -828,7 +833,9 @@ fn html(status: u16, body: Vec<u8>) -> Response {
 
 /// The built-in page: status, reason, an optional trusted HTML `detail` and a link home.
 fn page(status: u16, detail: &str) -> Response {
-    let reason = reason(status);
+    let reason = escape(&translated_reason(status));
+    let home = escape(&t("errors.home", &[]));
+    let locale = escape(&locale());
     let detail = if detail.is_empty() {
         String::new()
     } else {
@@ -838,7 +845,7 @@ fn page(status: u16, detail: &str) -> Response {
         status,
         format!(
             r#"<!doctype html>
-<html lang="en">
+<html lang="{locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -862,12 +869,17 @@ a:hover {{ background: var(--accent-strong); }}
 a:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
 </style>
 </head>
-<body><main><p class="big">{status}</p><h1>{reason}</h1>{detail}<a href="/">Go home</a></main></body>
+<body><main><p class="big">{status}</p><h1>{reason}</h1>{detail}<a href="/">{home}</a></main></body>
 </html>
 "#
         )
         .into_bytes(),
     )
+}
+
+/// [`reason`] in the request's locale: `errors.{status}` when a translation has it.
+fn translated_reason(status: u16) -> String {
+    lang::lookup(&format!("errors.{status}"), &[]).unwrap_or_else(|| reason(status).to_owned())
 }
 
 /// The reason phrase of `status`, such as `Not Found` for `404`.

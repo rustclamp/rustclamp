@@ -4,6 +4,16 @@
 
 ### Added
 
+- Localization (`web::Lang`, #204): `lang/{locale}.json` files of keys to
+  text with `{name}` placeholders and `{"one", "other"}` plurals picked by
+  `count`. `Lang::load("lang")` reads them with `APP_LOCALE` as the default;
+  `lang.middleware()` picks each request's locale from the session's
+  `locale`, a `locale` cookie or `Accept-Language` (by `q`), falling back to
+  the language, the default and English. `t("key", &[...])`,
+  `t!("key", name = value)` and `@lang('key', name: user.name)` in views
+  translate; validation messages (`validation.*`) and the built-in error
+  pages (`errors.home`, `errors.reference`, `errors.{status}`, `<html lang>`)
+  go through it, with English shipped. No new dependency.
 - `Query::upsert_many(columns, rows, unique_by, update, only_if_changed)`
   (#188, #190): many rows as `insert_many` does, with `ON CONFLICT
   (unique_by) DO UPDATE SET col = excluded.col`, or `DO NOTHING` when
