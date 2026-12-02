@@ -575,4 +575,36 @@ mod tests {
             .unwrap();
         assert_eq!(tomorrow, 1, "nothing is dropped");
     }
+
+    /// The same checks with the test helpers: a fake mailer shared in place
+    /// of the app's, and `acting_as` instead of a login.
+    #[test]
+    fn helpers_fake_the_mailer_and_skip_the_login() {
+        let (routes, db) = blog();
+        let settings = rustclamp::mail::Settings::from_config(&Config::parse(ENV));
+        let mail = std::sync::Arc::new(rustclamp::mail::Mailer::fake(settings));
+        let routes = routes.state(mail.clone());
+
+        let visitor = Client::new(&routes);
+        visitor.get("/contact");
+        visitor
+            .post("/contact", &[("email", "v@else.test"), ("message", "Hi")])
+            .assert_status(200);
+        mail.assert_sent(|message| {
+            message.to().address() == "owner@blog.test" && message.text().ends_with("Hi")
+        });
+
+        let (id, public_id) = user_id(&db, "ada");
+        let ada = auth::User {
+            id,
+            public_id,
+            name: "ada".into(),
+            email: "ada@blog.test".into(),
+            role: "admin".into(),
+            verified: true,
+        };
+        let ada = Client::new(&routes).acting_as(ada);
+        ada.get("/admin/posts").assert_status(200);
+        ada.get("/admin/users").assert_status(404);
+    }
 }

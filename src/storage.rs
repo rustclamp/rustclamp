@@ -136,6 +136,17 @@ pub struct Settings {
 #[derive(Debug, Clone)]
 pub struct Storage {
     settings: Settings,
+    /// A [`fake`](Storage::fake)'s folder, removed with the last clone.
+    _temp: Option<std::sync::Arc<TempRoot>>,
+}
+
+#[derive(Debug)]
+struct TempRoot(PathBuf);
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Storage {
@@ -151,7 +162,51 @@ impl Storage {
             "config key FILESYSTEM_DISK is {}, which is not a disk",
             settings.default
         );
-        Self { settings }
+        Self {
+            settings,
+            _temp: None,
+        }
+    }
+
+    /// For tests: the `local` (default) and `public` (served at `/storage`)
+    /// disks in a new temporary folder, removed when the last clone is
+    /// dropped, like Laravel's `Storage::fake()`. Share it as router state in
+    /// place of the app's, then check files with [`Disk::exists`].
+    ///
+    /// ```
+    /// use rustclamp::storage::Storage;
+    ///
+    /// let storage = Storage::fake();
+    /// // In a test, `router.state(storage.clone())` after `App::test`.
+    /// storage.disk("public").put("avatars/1.png", b"png").unwrap();
+    /// assert!(storage.disk("public").exists("avatars/1.png"));
+    /// assert!(!storage.exists("avatars/1.png"), "local is another disk");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the folder cannot be made.
+    // shortcut: only the scaffold's two disks; take names when an app needs others.
+    pub fn fake() -> Self {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("rustclamp-fake-{}-{n}", std::process::id()));
+        fs::create_dir_all(&root).expect("a temporary folder for Storage::fake");
+        let disks = HashMap::from([
+            ("local".to_owned(), Disk::new(root.join("private"))),
+            (
+                "public".to_owned(),
+                Disk::new(root.join("public")).with_url("/storage"),
+            ),
+        ]);
+        Self {
+            _temp: Some(std::sync::Arc::new(TempRoot(root))),
+            ..Self::new(Settings {
+                default: "local".into(),
+                disks,
+                links: Vec::new(),
+            })
+        }
     }
 
     /// The disk called `name`.
