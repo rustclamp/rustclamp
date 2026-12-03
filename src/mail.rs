@@ -147,6 +147,21 @@ impl Message {
             text: text.to_owned(),
         }
     }
+
+    /// Who it goes to.
+    pub fn to(&self) -> &Recipient {
+        &self.to
+    }
+
+    /// The subject, one line.
+    pub fn subject(&self) -> &str {
+        &self.subject
+    }
+
+    /// The plain-text body.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 /// What happened to a mail given to [`Mailer::send`].
@@ -167,6 +182,8 @@ pub struct Mailer {
     settings: Settings,
     /// The last UTC day the cap was logged as reached, so it is logged once.
     warned: Mutex<String>,
+    /// What a [`fake`](Self::fake) was given, instead of the outbox.
+    fake: Option<Mutex<Vec<Message>>>,
 }
 
 impl Mailer {
@@ -175,7 +192,72 @@ impl Mailer {
         Self {
             settings,
             warned: Mutex::default(),
+            fake: None,
         }
+    }
+
+    /// For tests: a mailer with `settings` that keeps every
+    /// [`send`](Self::send) in memory
+    /// and never touches the outbox, like Laravel's `Mail::fake()`. Share it
+    /// as router state in place of the app's, then assert on it:
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use rustclamp::config::Config;
+    /// use rustclamp::db::Db;
+    /// use rustclamp::mail::{Mailer, Message, Settings};
+    ///
+    /// let config = Config::parse("MAIL_ADMIN_ADDRESS=owner@example.com");
+    /// let mail = Arc::new(Mailer::fake(Settings::from_config(&config)));
+    /// // In a test, `router.state(mail.clone())` after `App::test`.
+    /// let db = Db::open(&Config::parse("DB_DATABASE=:memory:"));
+    /// mail.assert_nothing_sent();
+    /// mail.send(&db, Message::new(mail.admin().unwrap(), "Hello", "Hi")).unwrap();
+    /// mail.assert_sent(|message| message.subject() == "Hello");
+    /// ```
+    pub fn fake(settings: Settings) -> Self {
+        Self {
+            fake: Some(Mutex::default()),
+            ..Self::new(settings)
+        }
+    }
+
+    /// What a [`fake`](Self::fake) mailer was given, oldest first; empty for
+    /// a real one.
+    pub fn sent(&self) -> Vec<Message> {
+        self.fake.as_ref().map_or_else(Vec::new, |sent| {
+            sent.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        })
+    }
+
+    /// Panics unless a mail matching `check` was sent, listing the subjects.
+    ///
+    /// # Panics
+    ///
+    /// When none matches.
+    #[track_caller]
+    pub fn assert_sent(&self, check: impl Fn(&Message) -> bool) {
+        let sent = self.sent();
+        assert!(
+            sent.iter().any(check),
+            "no matching mail was sent; sent: {:?}",
+            sent.iter().map(Message::subject).collect::<Vec<_>>()
+        );
+    }
+
+    /// Panics when any mail was sent.
+    ///
+    /// # Panics
+    ///
+    /// When one was.
+    #[track_caller]
+    pub fn assert_nothing_sent(&self) {
+        let sent = self.sent();
+        assert!(
+            sent.is_empty(),
+            "expected no mail, sent: {:?}",
+            sent.iter().map(Message::subject).collect::<Vec<_>>()
+        );
     }
 
     /// The site owner, from `MAIL_ADMIN_ADDRESS`.
@@ -190,6 +272,11 @@ impl Mailer {
     ///
     /// A database error.
     pub fn send(&self, db: &Db, message: Message) -> crate::db::Result<i64> {
+        if let Some(sent) = &self.fake {
+            let mut sent = sent.lock().unwrap_or_else(|e| e.into_inner());
+            sent.push(message);
+            return Ok(sent.len() as i64);
+        }
         db.with(create_outbox)?;
         db.with(|sql| {
             sql.query_row(

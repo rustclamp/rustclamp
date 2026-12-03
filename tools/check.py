@@ -319,6 +319,9 @@ def check_tooling_generator(root):
             ("cli", ["--profile", "cli"], "Hello from Clamp!", []),
             ("worker", ["--profile", "worker"], "worker idle", ["--once"]),
             ("combined", ["--profile", "cli,service,worker"], "worker idle", ["work", "--once"]),
+            # `--features`, as `clamp new` writes it (#206).
+            ("features", ["--profile", "worker", "--features", "postgres,queue,auth,mail"],
+             "worker idle", ["--once"]),
         ):
             project = Path(temporary) / template
             command = [

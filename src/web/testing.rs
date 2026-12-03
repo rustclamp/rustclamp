@@ -12,6 +12,20 @@
 //! assert_eq!(page.status, 200);
 //! assert!(page.see("hello"));
 //! ```
+//!
+//! Testing an app built with `App`:
+//!
+//! - `App::test` gives the router on a fresh in-memory
+//!   database; [`Response::assert_status`] checks a response.
+//! - `Client::acting_as` (with `auth`) logs a visitor in as a user,
+//!   without the login form.
+//! - Fakes take the place of the app's services, since a second
+//!   [`Router::state`] of a type replaces the first:
+//!   `routes.state(Arc::new(Mailer::fake(settings)))` with `mail`
+//!   (`assert_sent`, `assert_nothing_sent`), `routes.state(Queue::fake())`
+//!   with `queue` (`assert_pushed`, `assert_nothing_pushed`) and
+//!   `routes.state(Storage::fake())` (a temporary folder). Keep a clone to
+//!   assert on; the blog example's tests show all of it.
 
 use std::borrow::Cow;
 use std::sync::Mutex;
@@ -27,6 +41,8 @@ pub struct Client<'a> {
     headers: Vec<(String, String)>,
     cookies: Mutex<Vec<(String, String)>>,
     token: Mutex<Option<String>>,
+    #[cfg(feature = "auth")]
+    user: Option<super::auth::User>,
 }
 
 impl<'a> Client<'a> {
@@ -38,6 +54,8 @@ impl<'a> Client<'a> {
             headers: Vec::new(),
             cookies: Mutex::default(),
             token: Mutex::default(),
+            #[cfg(feature = "auth")]
+            user: None,
         }
     }
 
@@ -57,6 +75,17 @@ impl<'a> Client<'a> {
     #[must_use]
     pub fn with_header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
+    /// The same visitor logged in as `user`, like Laravel's `actingAs`: every
+    /// request carries it as [`Request::user`], with no login and no session.
+    /// [`auth::authenticate`](super::auth::authenticate) leaves it be, so the
+    /// route's guards see it, even after a login through the form.
+    #[cfg(feature = "auth")]
+    #[must_use]
+    pub fn acting_as(mut self, user: super::auth::User) -> Self {
+        self.user = Some(user);
         self
     }
 
@@ -101,6 +130,12 @@ impl<'a> Client<'a> {
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         let mut request = request.with_peer(self.peer);
+        #[cfg(feature = "auth")]
+        if let Some(user) = &self.user {
+            let current = super::auth::CurrentUser(user.clone());
+            request.state =
+                super::request::State(std::sync::Arc::new(vec![std::sync::Arc::new(current)]));
+        }
         for (name, value) in &self.headers {
             request = request.with_header(name, value);
         }
@@ -152,6 +187,24 @@ impl Response {
         self.body_text().contains(text)
     }
 
+    /// Panics unless the status is `status`, showing the body; returns the
+    /// response for more checks: `client.get("/").assert_status(200).see("hi")`.
+    ///
+    /// # Panics
+    ///
+    /// When the status differs.
+    #[track_caller]
+    pub fn assert_status(&self, status: u16) -> &Self {
+        assert_eq!(
+            self.status,
+            status,
+            "expected status {status}, got {}: {}",
+            self.status,
+            self.body_text()
+        );
+        self
+    }
+
     /// Where a redirect points, the `Location` header.
     pub fn location(&self) -> Option<&str> {
         self.header("location")
@@ -185,5 +238,92 @@ mod tests {
             419,
             "no token, refused"
         );
+    }
+
+    #[test]
+    fn a_later_state_of_a_type_replaces_the_first() {
+        let app = Router::new()
+            .state(1_u8)
+            .get("/", |request| {
+                Response::text(200, &request.state::<u8>().unwrap().to_string())
+            })
+            .state(2_u8);
+        assert!(Client::new(&app).get("/").assert_status(200).see("2"));
+    }
+
+    #[test]
+    #[should_panic(expected = "expected status 200, got 404")]
+    fn assert_status_shows_the_status() {
+        Client::new(&Router::new())
+            .get("/nowhere")
+            .assert_status(200);
+    }
+
+    #[cfg(feature = "auth")]
+    #[test]
+    fn acting_as_passes_the_auth_guard() {
+        use crate::web::auth::{self, User};
+        let app = Router::new().group(|admin| {
+            admin.middleware(auth::required).get("/me", |request| {
+                Response::text(200, &request.user().unwrap().name)
+            })
+        });
+        assert_eq!(Client::new(&app).get("/me").location(), Some("/login"));
+        let ada = User {
+            id: 1,
+            public_id: "u-1".into(),
+            name: "Ada".into(),
+            email: "ada@example.com".into(),
+            role: "admin".into(),
+            verified: true,
+        };
+        let page = Client::new(&app).acting_as(ada).get("/me");
+        assert!(page.assert_status(200).see("Ada"));
+    }
+
+    #[cfg(all(feature = "mail", feature = "queue"))]
+    #[test]
+    fn handlers_use_the_fakes_shared_in_place_of_the_app_ones() {
+        use crate::config::Config;
+        use crate::mail::{Mailer, Message, Settings};
+        use crate::queue::Queue;
+        use crate::storage::Storage;
+        use std::sync::Arc;
+
+        let config = Config::parse("DB_DATABASE=:memory:\nMAIL_ADMIN_ADDRESS=owner@example.com");
+        let (mail, queue, storage) = (
+            Arc::new(Mailer::fake(Settings::from_config(&config))),
+            Queue::fake(),
+            Storage::fake(),
+        );
+        let app = Router::new()
+            .state(crate::db::Db::open(&config))
+            .state(Storage::fake())
+            .post("/upload", |request| {
+                request.storage().put("in/a.txt", "a").unwrap();
+                request.queue().dispatch("scan", "in/a.txt").unwrap();
+                let owner = request.mailer().admin().unwrap();
+                let message = Message::new(owner, "Uploaded", "in/a.txt");
+                request.mailer().send(request.db(), message).unwrap();
+                Response::text(201, "ok")
+            })
+            .state(mail.clone())
+            .state(queue.clone())
+            .state(storage.clone());
+        mail.assert_nothing_sent();
+        queue.assert_nothing_pushed();
+
+        Client::new(&app)
+            .post_raw("/upload", &[])
+            .assert_status(201);
+        mail.assert_sent(|message| {
+            message.subject() == "Uploaded" && message.to().address() == "owner@example.com"
+        });
+        queue.assert_pushed("scan", |payload| payload == "in/a.txt");
+        assert!(storage.exists("in/a.txt"));
+
+        let root = storage.root.parent().unwrap().to_owned();
+        drop((app, storage));
+        assert!(!root.exists(), "the last clone removes the folder");
     }
 }

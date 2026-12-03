@@ -65,7 +65,14 @@ instead: a library with its own routes, views, static files, settings and tests,
 which an app adds with `Router::package` (ADR 0008). `--profile cli,service,worker`
 combines profiles (ADR 0032): one file per profile in `src/`, the union of their
 facade features, and a `main.rs` that runs the first one, or another by its
-subcommand (`serve`, `work`). Every other project gets
+subcommand (`serve`, `work`). `--features a,b` adds facade features (such as
+`postgres`, `auth`, `queue`, `mail`) to the manifest of any template or profile.
+`clamp new <project-name>` asks for the frontend (none, Vue or React), the
+profiles, the database (SQLite, Postgres or none), auth, queue and mail, runs
+the matching `clamp init`, and prints that command for docs and CI. A frontend
+picks `--vue` or `--react` instead of a profile. `--no-interaction`, or a stdin
+that is not a terminal, takes the defaults (`--profile service --features
+sqlite`) without reading input. Every other project gets
 `Procfile.dev` (`app: cargo run`) and a `cargo dev` alias for `cargo run`. `clamp dev` runs each `name: command`
 line of `Procfile.dev` at once with `[name]`-prefixed output; a command that
 fails stops the rest. All manifests depend on the RustClamp facade from crates.io as
