@@ -23,6 +23,7 @@ app/                             everything the app is made of; replace it to de
   config/logging.rs              LOG_LEVEL, LOG_CHANNEL, LOG_STACK, LOG_DAILY_DAYS
   database/migrations/           the schema: one file per migration, run at startup
   database/seeders/              data for `cargo run -- db:seed`
+  database/factories/            how a valid row of each model is built, for seeders and tests
   database/states/               allowed status transitions (`db::States`)
   http/kernel.rs                 all middleware: global (request log), and the web and api groups
   routes/web.rs, routes/api.rs   pages, JSON (the api group throttles)
@@ -46,7 +47,7 @@ tests/                           cargo test
 A request goes HTTP request → `http/kernel.rs` (global middleware, then the
 route's group) → route (`routes/`) → controller (`http/controllers/`) → response.
 `clamp make:controller posts`, `make:middleware EnsureAdmin`, `make:request contact`
-`make:model Post` and `make:command SendReport` write the file from a stub, add it to the map in
+`make:model Post`, `make:factory Post` and `make:command SendReport` write the file from a stub, add it to the map in
 `app/lib.rs` and print the line that routes or registers it. They never
 overwrite a file.
 
@@ -116,6 +117,28 @@ impl Seeder for PostsSeeder {
         Ok(())
     }
 }
+```
+
+A factory (`clamp make:factory Post`, in `app/database/factories/`) says how
+a valid row is built, so seeders and tests make rows without listing every
+column:
+
+```rust
+use rustclamp::db::{Attributes, Factory};
+
+use crate::models::Post;
+
+impl Factory for Post {
+    fn definition(n: u64) -> Attributes {
+        Attributes::new().set("title", format!("Post {n}"))
+    }
+}
+
+// In a seeder or test: overrides, states (any `Fn(Attributes) -> Attributes`)
+// and has-many children, which get the new row's id as their foreign key.
+// User::factory().count(10).create(db)?;
+// User::factory().state(admin).has(Post::factory().count(3), "user_id").create_one(db)?;
+// Post::factory().set("title", "Hello").raw(); // attributes only, nothing inserted
 ```
 
 Passwords and secrets use `rustclamp::crypto`, the `crypto` feature:
