@@ -33,6 +33,7 @@ Install the `clamp` tool and create a project:
 ```sh
 curl -fsSL https://rustclamp.com/install.sh | sh   # or: cargo install --path tooling
 clamp init my-app --web                             # also: --blank, --app, --vue, --react, --tui, --package, --profile
+# or answer a few questions instead: clamp new my-app
 cd my-app
 clamp dev
 ```
@@ -42,7 +43,10 @@ Vite+ and Tailwind 4 frontend (needs Node/npm). `--vue` and `--react` mount
 components on server-rendered pages. `--package` creates a reusable web package
 ([ADR 0008](docs/adr/0008-web-packages.md)). `--profile cli,service,worker`
 combines presets for a kind of software into one binary
-([ADR 0032](docs/adr/0032-profiles-and-recipes.md)). See [tooling/README.md](tooling/README.md)
+([ADR 0032](docs/adr/0032-profiles-and-recipes.md)), and `--features auth,queue`
+adds facade features to any of them. `clamp new my-app` asks for the frontend,
+profile, database, auth, queue and mail, then prints the `clamp init` command
+that does the same. See [tooling/README.md](tooling/README.md)
 for every command, including `clamp make:controller`, `clamp make:migration`, `clamp migrate` and
 `clamp inspect`.
 
@@ -78,6 +82,7 @@ All modules are opt-in Cargo features. Unsafe code is forbidden.
 | `openapi` | `Router::openapi` | OpenAPI 3.1 document of the routes, at `/openapi.json` or from `clamp inspect --openapi` |
 | `regex` | `rustclamp::web::Patterns` | `regex:NAME` validation rule with linear-time patterns ([ADR 0033](docs/adr/0033-regex-validation.md)) |
 | `cli` | `rustclamp::cli` | Console commands for non-web processes: modules contribute `CommandDeclaration`s, `CliCommandTarget` builds a `clap` `CommandTree` from the ones the process selected ([ADR 0024](docs/adr/0024-command-contribution-target.md)) |
+| `broadcast` | `rustclamp::broadcast` | `broadcast(channel, payload)` to browsers over WebSocket: public, `private-` and `presence-` channels authorized by an app callback, fan-out across instances through Redis pub/sub with `redis` |
 | `cache` | `rustclamp::cache` | Bounded in-process cache with LRU eviction and optional TTL |
 | `metrics` | `rustclamp::metrics` | Counters and gauges with a Prometheus text renderer; `Router::metrics` serves them |
 | `build` | `rustclamp::build` | `build.rs` helpers such as `build::database` |

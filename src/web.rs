@@ -296,7 +296,8 @@ impl Router {
 
     /// Shares `value` with every handler, read with [`Request::state`], such as
     /// the app's database (`request.db()` with the `db` feature). One value
-    /// per type; add it to the router that [`serve`] runs.
+    /// per type, so a second value of a type replaces the first; add it to the
+    /// router that [`serve`] runs.
     ///
     /// ```
     /// use rustclamp::web::{Request, Response, Router};
@@ -310,7 +311,10 @@ impl Router {
     /// ```
     #[must_use]
     pub fn state<T: std::any::Any + Send + Sync>(mut self, value: T) -> Self {
-        Arc::make_mut(&mut self.state.0).push(Arc::new(value));
+        let kept = Arc::make_mut(&mut self.state.0);
+        // Replacing lets a test swap in a fake after `App::test`.
+        kept.retain(|kept| (**kept).type_id() != std::any::TypeId::of::<T>());
+        kept.push(Arc::new(value));
         self
     }
 
@@ -432,7 +436,20 @@ impl Router {
             run(&self.middleware, request, &|request| self.dispatch(request))
         } else {
             let mut request = request.clone();
-            request.state = self.state.clone();
+            request.state = if request.state.0.is_empty() {
+                self.state.clone()
+            } else {
+                // Only `testing::Client` sends state (`acting_as`); it comes first.
+                request::State(Arc::new(
+                    request
+                        .state
+                        .0
+                        .iter()
+                        .chain(self.state.0.iter())
+                        .cloned()
+                        .collect(),
+                ))
+            };
             run(&self.middleware, &request, &|request| {
                 self.dispatch(request)
             })

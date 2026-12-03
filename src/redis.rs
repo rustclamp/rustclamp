@@ -247,6 +247,32 @@ impl Redis {
         }
     }
 
+    /// `SUBSCRIBE channel` on a connection of its own, calling `on_message`
+    /// with each message's payload. Blocks until the connection fails; call
+    /// it again to resubscribe. Messages published while it is down are lost,
+    /// as Redis pub/sub keeps nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Redis::command`]; always returns one, since only a failure ends it.
+    pub fn subscribe(&self, channel: &str, mut on_message: impl FnMut(&[u8])) -> Result<(), Error> {
+        let mut connection = self.handshake()?;
+        send(&mut connection, &["SUBSCRIBE", channel])?;
+        connection.get_ref().set_read_timeout(None)?;
+        loop {
+            match read(&mut connection)? {
+                Value::Array(parts) => {
+                    if let [Value::Bytes(kind), _, Value::Bytes(payload)] = &parts[..]
+                        && kind == b"message"
+                    {
+                        on_message(payload);
+                    }
+                }
+                other => return Err(unexpected(&other)),
+            }
+        }
+    }
+
     fn handshake(&self) -> Result<BufReader<TcpStream>, Error> {
         let settings = &self.settings;
         let stream = connect_stream(&settings.address)?;
@@ -503,6 +529,21 @@ pub(crate) mod tests {
         assert_eq!(seen[0], ["SET", "k", "hello", "PX", "2000"]);
         assert_eq!(seen[6][0], "EVAL");
         assert_eq!(seen[6][2..], ["1", "ip:1", "60000"]);
+    }
+
+    #[test]
+    fn subscribe_passes_messages_until_the_connection_ends() {
+        let (url, server) = fake(vec![concat!(
+            "*3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n",
+            "*3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n",
+        )]);
+        let mut got = Vec::new();
+        let ended = Redis::connect(&url)
+            .unwrap()
+            .subscribe("news", |payload| got.push(payload.to_vec()));
+        assert!(ended.is_err(), "only a failure ends a subscription");
+        assert_eq!(got, [b"hello".to_vec()]);
+        assert_eq!(server.join().unwrap(), [["SUBSCRIBE", "news"]]);
     }
 
     #[test]
