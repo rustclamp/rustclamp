@@ -59,6 +59,7 @@ use crate::config::Config;
 
 mod connection;
 mod dialect;
+mod factory;
 #[cfg(feature = "postgres")]
 mod pool;
 #[cfg(feature = "postgres")]
@@ -70,6 +71,7 @@ mod states;
 pub(crate) mod testing;
 pub mod timestamp;
 pub use dialect::{Dialect, Sql};
+pub use factory::{Attributes, Factory, FactoryBuilder};
 pub use query::{Page, Query};
 pub use schema::{Column, OnDelete, Schema, Table};
 pub use states::{Change, States, Transition};

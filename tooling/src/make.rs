@@ -1,6 +1,6 @@
 //! `clamp make:*`: new files from stubs in a `clamp init --web` project.
 //! Migrations and seeders are picked up by `build.rs`; controllers,
-//! middleware, form requests, models and console commands are added to the module map in
+//! middleware, form requests, models, factories and console commands are added to the module map in
 //! `app/lib.rs`.
 
 use std::fs;
@@ -101,6 +101,20 @@ pub fn make(root: &Path, kind: &str, name: Option<&String>) -> Result<String, St
                     plural(name)
                 ),
             ),
+            "factory" => {
+                let model = name.strip_suffix("_factory").unwrap_or(name);
+                let stem = format!("{model}_factory");
+                (
+                    "app/database/factories",
+                    format!("{stem}.rs"),
+                    factory(&struct_name(model)),
+                    Some(("factories", vec![format!("pub mod {stem};")])),
+                    format!(
+                        "Fill in definition(), then in a seeder or test: {}::factory().count(10).create(db)?",
+                        struct_name(model)
+                    ),
+                )
+            }
             "command" => (
                 "app/console",
                 format!("{name}.rs"),
@@ -112,7 +126,7 @@ pub fn make(root: &Path, kind: &str, name: Option<&String>) -> Result<String, St
             ),
             _ => {
                 return Err(format!(
-                    "unknown make:{kind}; try make:migration, make:seeder, make:controller, make:middleware, make:request, make:model or make:command"
+                    "unknown make:{kind}; try make:migration, make:seeder, make:controller, make:middleware, make:request, make:model, make:factory or make:command"
                 ));
             }
         };
@@ -343,6 +357,13 @@ fn model(title: &str, name: &str) -> String {
     )
 }
 
+/// A factory for the model `title`, with no columns until filled in.
+fn factory(title: &str) -> String {
+    format!(
+        "use rustclamp::db::{{Attributes, Factory}};\n\nuse crate::models::{title};\n\n/// A valid `{title}` row for seeders and tests: `{title}::factory().count(3).create(db)`.\nimpl Factory for {title} {{\n    /// `n` counts up across factories, for unique values like `format!(\"user{{n}}@example.com\")`.\n    fn definition(_n: u64) -> Attributes {{\n        Attributes::new()\n        // .set(\"title\", format!(\"{title} {{_n}}\"))\n    }}\n}}\n\n// A state for `.state(published)`:\n// pub fn published(row: Attributes) -> Attributes {{\n//     row.set(\"published\", true)\n// }}\n"
+    )
+}
+
 /// A console command that says it ran until filled in.
 fn command(name: &str) -> String {
     format!(
@@ -450,6 +471,13 @@ mod tests {
         make("middleware", "EnsureAdmin").unwrap();
         make("request", "contact").unwrap();
         make("model", "Post").unwrap();
+        let made = make("factory", "PostFactory").unwrap();
+        assert!(
+            made.contains("app/database/factories/post_factory.rs"),
+            "{made}"
+        );
+        assert!(made.contains("Post::factory()"), "{made}");
+        assert!(make("factory", "post").is_err(), "never overwrites");
         let made = make("command", "SendReport").unwrap();
         assert!(
             made.contains("commands: &[console::send_report::COMMAND]"),
@@ -466,11 +494,15 @@ mod tests {
             "mod contact;\n        pub use contact::ContactRequest;",
             "pub mod models {\n    mod post;\n    pub use post::Post;\n}",
             "pub mod console {\n    pub mod send_report;\n}",
+            "    pub mod factories {\n        pub mod post_factory;\n    }",
         ] {
             assert!(map.contains(line), "{line} in\n{map}");
         }
         assert!(read("app/http/middleware/ensure_admin.rs").contains("pub fn ensure_admin("));
         assert!(read("app/http/requests/contact.rs").contains("pub struct ContactRequest {"));
+        let factory = read("app/database/factories/post_factory.rs");
+        assert!(factory.contains("use crate::models::Post;\n"), "{factory}");
+        assert!(factory.contains("impl Factory for Post {"), "{factory}");
         let command = read("app/console/send_report.rs");
         assert!(command.contains("name: \"send-report\","), "{command}");
         let model = read("app/models/post.rs");
