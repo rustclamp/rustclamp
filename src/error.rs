@@ -159,8 +159,8 @@ impl ExitError for crate::web::ServeError {
 }
 
 /// Runs `work`, turning a panic into an `Err` with its message, for queue
-/// jobs and scheduled tasks.
-#[cfg(any(feature = "queue", feature = "schedule"))]
+/// jobs, scheduled tasks and event listeners.
+#[cfg(any(feature = "queue", feature = "schedule", feature = "events"))]
 pub(crate) fn catch_panic(
     work: impl FnOnce() -> std::result::Result<(), String>,
 ) -> std::result::Result<(), String> {
@@ -169,7 +169,7 @@ pub(crate) fn catch_panic(
 }
 
 /// The message of a caught panic, or nothing.
-#[cfg(any(feature = "web", feature = "schedule"))]
+#[cfg(any(feature = "web", feature = "schedule", feature = "events"))]
 pub(crate) fn panic_reason(panic: &(dyn std::any::Any + Send)) -> String {
     panic
         .downcast_ref::<&str>()

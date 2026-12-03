@@ -32,6 +32,8 @@ compile_error!("`db-core` has no engine: add `sqlite` (or `db`) or `postgres`");
 #[cfg(all(test, feature = "db-core", not(feature = "sqlite")))]
 compile_error!("rustclamp's own tests open SQLite in memory: add the `sqlite` feature");
 pub mod error;
+#[cfg(feature = "events")]
+pub mod events;
 #[cfg(feature = "log")]
 pub mod log;
 #[cfg(feature = "mail")]

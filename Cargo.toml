@@ -70,6 +70,10 @@ postgres = ["db-core", "dep:sha2", "dep:hmac", "dep:base64ct", "dep:getrandom", 
 # Optional console commands for non-web processes (`rustclamp::cli`, ADR 0024):
 # a `ContributionTarget` that builds a `clap` command tree from module declarations.
 cli = ["dep:rustclamp-core", "dep:clap"]
+# Optional typed events and listeners (`rustclamp::events`): listeners are
+# kernel contributions, queued ones need `queue`, and with a `db` feature an
+# event dispatched in a transaction is delivered after it commits.
+events = ["log", "dep:rustclamp-core"]
 crypto = ["config", "dep:argon2", "dep:chacha20poly1305", "dep:sha2", "dep:hmac", "dep:base64ct", "dep:getrandom"]
 
 [[example]]

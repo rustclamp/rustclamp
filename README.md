@@ -81,6 +81,7 @@ All modules are opt-in Cargo features. Unsafe code is forbidden.
 | `markdown` | `rustclamp::web::markdown` | Markdown to HTML that escapes raw HTML and unsafe links |
 | `openapi` | `Router::openapi` | OpenAPI 3.1 document of the routes, at `/openapi.json` or from `clamp inspect --openapi` |
 | `regex` | `rustclamp::web::Patterns` | `regex:NAME` validation rule with linear-time patterns ([ADR 0033](docs/adr/0033-regex-validation.md)) |
+| `events` | `rustclamp::events` | Typed events: modules contribute `ListenerDeclaration`s, run now or queued as jobs (with `queue`); inside a `Db` transaction delivery waits for the commit and a rollback drops it (`db::after_commit`) |
 | `cli` | `rustclamp::cli` | Console commands for non-web processes: modules contribute `CommandDeclaration`s, `CliCommandTarget` builds a `clap` `CommandTree` from the ones the process selected ([ADR 0024](docs/adr/0024-command-contribution-target.md)) |
 | `broadcast` | `rustclamp::broadcast` | `broadcast(channel, payload)` to browsers over WebSocket: public, `private-` and `presence-` channels authorized by an app callback, fan-out across instances through Redis pub/sub with `redis` |
 | `cache` | `rustclamp::cache` | Bounded in-process cache with LRU eviction and optional TTL |
