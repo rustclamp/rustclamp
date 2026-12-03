@@ -36,6 +36,9 @@ pub mod models {}
 /// Adding a file is enough; `build.rs` lists them.
 pub mod database {
     include!(concat!(env!("OUT_DIR"), "/database.rs"));
+    /// How a valid row of each model is built, for seeders and tests
+    /// (`clamp make:factory Post`).
+    pub mod factories {}
 }
 
 /// Typed settings from `.env`, one file per area, like Laravel's `config/`.

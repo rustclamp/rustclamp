@@ -12,6 +12,15 @@
   `public` disks in a temporary folder removed with the last clone.
   `testing::Client::acting_as(user)` (with `auth`) logs a visitor in without
   the login form, and `Response::assert_status` shows the body when it fails.
+- Model factories (#198): `impl Factory for Post { fn definition(n) ->
+  Attributes }` says how a valid row is built, and
+  `Post::factory().count(3).set("title", "Hello").state(published)
+  .has(Comment::factory().count(2), "post_id").create(&db)` inserts the rows
+  and their has-many children on SQLite and Postgres and reads them back.
+  `n` counts up across factories for unique values; `create_one` makes one
+  row and `raw` returns the attributes without inserting. `clamp
+  make:factory Post` writes `app/database/factories/post_factory.rs`, and
+  the web template's `app/lib.rs` has the `database::factories` module for it.
 - `Query::upsert_many(columns, rows, unique_by, update, only_if_changed)`
   (#188, #190): many rows as `insert_many` does, with `ON CONFLICT
   (unique_by) DO UPDATE SET col = excluded.col`, or `DO NOTHING` when
