@@ -456,7 +456,7 @@ pub fn role(role: &'static str) -> impl Fn(&Request, Next) -> Response + Send + 
 }
 
 /// The user [`authenticate`] loaded, stored per request.
-struct CurrentUser(User);
+pub(super) struct CurrentUser(pub(super) User);
 
 impl Request {
     /// The logged-in user, when [`authenticate`] runs on this route.
