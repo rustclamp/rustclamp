@@ -36,6 +36,8 @@ mod form;
 mod lang;
 #[cfg(feature = "markdown")]
 pub mod markdown;
+#[cfg(feature = "openapi")]
+mod openapi;
 mod request;
 mod session;
 #[cfg(feature = "crypto")]
@@ -86,6 +88,12 @@ struct Route {
     pattern: String,
     handler: Handler,
     body_limit: Option<usize>,
+    /// The [`Router::rules`] it declares, for the OpenAPI document.
+    #[cfg(feature = "openapi")]
+    rules: &'static [(&'static str, &'static str)],
+    /// Whether a [`Router::json_errors`] group answers its errors.
+    #[cfg(feature = "openapi")]
+    json: bool,
 }
 
 /// What a handler may return: a [`Response`], or a [`Result`] whose error is
@@ -310,6 +318,10 @@ impl Router {
             pattern: path.into(),
             handler: Box::new(move |request: &Request| handler(request).into_response(request)),
             body_limit: None,
+            #[cfg(feature = "openapi")]
+            rules: &[],
+            #[cfg(feature = "openapi")]
+            json: false,
         });
         self
     }
@@ -370,6 +382,8 @@ impl Router {
                     }
                 }),
                 body_limit: route.body_limit.or(group.body_limit),
+                #[cfg(feature = "openapi")]
+                json: route.json || json,
                 ..route
             });
         }
@@ -1069,6 +1083,7 @@ const BUILT_IN: &[(&str, &str)] = &[
         "Run only the queue workers (QUEUE_WORKERS, at least one)",
     ),
     ("queue:retry", "Queue failed jobs again: queue:retry ID|all"),
+    ("openapi", "Print the OpenAPI document of the routes"),
     ("queue:forget", "Delete failed jobs: queue:forget ID|all"),
     (
         "schedule:run",
@@ -1286,7 +1301,7 @@ impl App {
 
     /// Runs the console command `name` with `args` and returns its exit
     /// status: `list` (or `help`), the database commands, `user:create` with
-    /// the `auth` feature, then the app's own [`Command`]s. An unknown name
+    /// the `auth` feature, `openapi` with the `openapi` feature, then the app's own [`Command`]s. An unknown name
     /// prints a hint and returns 2.
     pub fn command(
         &self,
@@ -1305,6 +1320,8 @@ impl App {
             }
             #[cfg(feature = "auth")]
             "user:create" => self.create_user(db, args),
+            #[cfg(feature = "openapi")]
+            "openapi" => openapi::command(&self.router(config, db.clone()), config),
             #[cfg(feature = "queue")]
             "queue:work" => {
                 let workers = crate::queue::workers(config).max(1);
@@ -1396,6 +1413,7 @@ impl App {
             .filter(|(name, _)| cfg!(feature = "auth") || *name != "user:create")
             .filter(|(name, _)| cfg!(feature = "queue") || !name.starts_with("queue:"))
             .filter(|(name, _)| cfg!(feature = "schedule") || !name.starts_with("schedule:"))
+            .filter(|(name, _)| cfg!(feature = "openapi") || *name != "openapi")
             .chain(
                 self.commands
                     .iter()
