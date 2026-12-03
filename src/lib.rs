@@ -10,6 +10,8 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+#[cfg(feature = "broadcast")]
+pub mod broadcast;
 #[cfg(feature = "build")]
 pub mod build;
 #[cfg(feature = "cache")]

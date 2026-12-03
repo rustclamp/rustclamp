@@ -14,6 +14,14 @@
   translate; validation messages (`validation.*`) and the built-in error
   pages (`errors.home`, `errors.reference`, `errors.{status}`, `<html lang>`)
   go through it, with English shipped. No new dependency.
+- Testing helpers (#197): `Mailer::fake(settings)` keeps sent mail in memory
+  (`sent`, `assert_sent`, `assert_nothing_sent`; `Message` gains `to`,
+  `subject` and `text`); `Queue::fake()` takes any job name and runs nothing
+  (`pushed`, `assert_pushed`, `assert_nothing_pushed`, which also read the
+  database queue of `App::test`); `Storage::fake()` puts the `local` and
+  `public` disks in a temporary folder removed with the last clone.
+  `testing::Client::acting_as(user)` (with `auth`) logs a visitor in without
+  the login form, and `Response::assert_status` shows the body when it fails.
 - Model factories (#198): `impl Factory for Post { fn definition(n) ->
   Attributes }` says how a valid row is built, and
   `Post::factory().count(3).set("title", "Hello").state(published)
@@ -47,6 +55,9 @@
 
 ### Changed
 
+- `Router::state` keeps one value per type, as documented: a second value of
+  a type replaces the first (before, the first stayed), so a test can share a
+  fake in place of the app's service after `App::test`.
 - Postgres sessions run in UTC: the startup message sends `TimeZone=UTC`, so
   a bound `SystemTime` lands in a `timestamptz` column unshifted and reads back
   with `+00`. Raw SQL that relied on the server's zone (`current_date`,

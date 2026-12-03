@@ -46,6 +46,9 @@ auth = ["web", "db", "crypto"]
 markdown = ["web", "dep:pulldown-cmark"]
 # Optional `regex:NAME` validation rule with linear-time patterns (`web::Patterns`, ADR 0033).
 regex = ["web", "dep:regex"]
+# Optional WebSocket channels that push server events to browsers
+# (`rustclamp::broadcast`); with `redis`, fan-out across instances.
+broadcast = ["web", "crypto"]
 # Optional bounded in-process cache (`rustclamp::cache`).
 cache = []
 # Optional counters and gauges with a Prometheus text renderer (`rustclamp::metrics`).
