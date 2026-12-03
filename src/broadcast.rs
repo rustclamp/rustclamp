@@ -20,7 +20,7 @@
 //! `auth` feature. The token is signed with `APP_KEY` and lasts a minute; the
 //! socket server checks it and needs no session of its own.
 //!
-//! With several app instances, [`Hub::use_redis`] sends every broadcast
+//! With several app instances, `Hub::use_redis` (feature `redis`) sends every broadcast
 //! through Redis pub/sub, so each instance delivers it to its own sockets.
 //!
 //! ```no_run
