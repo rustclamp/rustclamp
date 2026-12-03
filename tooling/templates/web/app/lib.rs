@@ -30,6 +30,9 @@ pub mod console {}
 /// Data the app works with (`clamp make:model NAME`).
 pub mod models {}
 
+/// Who may do what with each model (`clamp make:policy NAME`).
+pub mod policies {}
+
 /// The database: every file in `database/migrations/` (the schema, oldest
 /// first), `database/seeders/` (data for `cargo run -- db:seed`) and
 /// `database/states/` (allowed status transitions, as `database::states::*`).
