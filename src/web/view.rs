@@ -10,6 +10,9 @@
 //! - `@include('partials.nav')` renders another view with the same data;
 //!   `@include('components.card', post: featured, compact: true)` adds named
 //!   values (a name, `'text'`, `true` or `false`) for that view only.
+//! - `@lang('welcome', name: user.name)` prints the translation of `welcome`
+//!   in the request's locale, escaped, with `{name}` filled in (see
+//!   [`Lang`](super::Lang)).
 //! - `{{-- comment --}}` is dropped; `@@` prints `@` and `@{{` prints `{{`.
 //!
 //! View names use `.` or `/` between folders. There are no expressions: the
@@ -191,6 +194,11 @@ enum Node {
         with: Vec<(String, Arg)>,
         line: usize,
     },
+    Lang {
+        key: String,
+        with: Vec<(String, Arg)>,
+        line: usize,
+    },
 }
 
 /// A value passed to `@include`: a name read from the caller's data, or a literal.
@@ -325,26 +333,55 @@ impl Renderer<'_> {
                     self.template(name)
                         .ok_or_else(|| at(*line, &format!("included view {name} not found")))??;
                     // Evaluate every value before binding any, so `a: b, b: a` reads the caller's.
-                    let mut values = Vec::with_capacity(with.len());
-                    for (key, arg) in with {
-                        let value = match arg {
-                            Arg::Path(path) => lookup(scope, path)
-                                .map_err(|problem| at(*line, &problem))?
-                                .clone(),
-                            Arg::Literal(value) => value.clone(),
-                        };
-                        values.push((key.clone(), value));
-                    }
+                    let values = evaluate(scope, with, *line)?;
                     let count = values.len();
                     scope.extend(values);
                     let rendered = self.view(name, scope);
                     scope.truncate(scope.len() - count);
                     out.push_str(&rendered?);
                 }
+                Node::Lang { key, with, line } => {
+                    let values = evaluate(scope, with, *line)?;
+                    let mut args = Vec::with_capacity(values.len());
+                    for (name, value) in &values {
+                        let text = match value {
+                            Value::Text(text) => text.as_str(),
+                            Value::Bool(true) => "1",
+                            Value::Bool(false) => "",
+                            Value::List(_) | Value::Map(_) => {
+                                return Err(at(
+                                    *line,
+                                    &format!("{name} is a list or map, not text"),
+                                ));
+                            }
+                        };
+                        args.push((name.as_str(), text));
+                    }
+                    escape_into(&super::t(key, &args), out);
+                }
             }
         }
         Ok(())
     }
+}
+
+/// The values of `@include` or `@lang` arguments, read from `scope`.
+fn evaluate(
+    scope: &[(String, Value)],
+    with: &[(String, Arg)],
+    line: usize,
+) -> Result<Vec<(String, Value)>, String> {
+    with.iter()
+        .map(|(key, arg)| {
+            let value = match arg {
+                Arg::Path(path) => lookup(scope, path)
+                    .map_err(|problem| at(line, &problem))?
+                    .clone(),
+                Arg::Literal(value) => value.clone(),
+            };
+            Ok((key.clone(), value))
+        })
+        .collect()
 }
 
 fn at(line: usize, problem: &str) -> String {
@@ -389,6 +426,7 @@ const DIRECTIVES: &[(&str, bool)] = &[
     ("endsection", false),
     ("yield", true),
     ("include", true),
+    ("lang", true),
 ];
 
 enum Token {
@@ -682,37 +720,50 @@ fn block(
                     .ok_or_else(|| at(line, "@yield needs a quoted name like 'content'"))?;
                 nodes.push(Node::Yield(section.to_owned()));
             }
-            "include" => {
-                let mut with = Vec::new();
-                for arg in &args[1..] {
-                    let parsed = arg.split_once(':').and_then(|(key, value)| {
-                        let (key, value) = (key.trim(), value.trim());
-                        let value = match value {
-                            "true" => Arg::Literal(Value::Bool(true)),
-                            "false" => Arg::Literal(Value::Bool(false)),
-                            _ => match quoted(value) {
-                                Some(text) => Arg::Literal(Value::Text(text.to_owned())),
-                                None if is_path(value) => Arg::Path(value.to_owned()),
-                                None => return None,
-                            },
-                        };
-                        (is_path(key) && !key.contains('.')).then(|| (key.to_owned(), value))
-                    });
-                    with.push(parsed.ok_or_else(|| {
-                        at(line, "@include values look like post: featured, title: 'Hi' or compact: true")
-                    })?);
-                }
-                nodes.push(Node::Include {
-                    name: view_name("include")?,
-                    with,
-                    line,
-                });
-            }
+            "include" => nodes.push(Node::Include {
+                name: view_name("include")?,
+                with: named_values(&args[1..], line, "include")?,
+                line,
+            }),
+            "lang" => nodes.push(Node::Lang {
+                key: quoted(args[0])
+                    .ok_or_else(|| at(line, "@lang needs a quoted key like 'welcome'"))?
+                    .to_owned(),
+                with: named_values(&args[1..], line, "lang")?,
+                line,
+            }),
             "extends" => *extends = Some(view_name("extends")?),
             _ => return Err(at(line, &format!("@{name} without its opening directive"))),
         }
     }
     Ok((nodes, None))
+}
+
+/// The `name: value` arguments of `@include` and `@lang`.
+fn named_values(args: &[&str], line: usize, what: &str) -> Result<Vec<(String, Arg)>, String> {
+    let mut with = Vec::new();
+    for arg in args {
+        let parsed = arg.split_once(':').and_then(|(key, value)| {
+            let (key, value) = (key.trim(), value.trim());
+            let value = match value {
+                "true" => Arg::Literal(Value::Bool(true)),
+                "false" => Arg::Literal(Value::Bool(false)),
+                _ => match quoted(value) {
+                    Some(text) => Arg::Literal(Value::Text(text.to_owned())),
+                    None if is_path(value) => Arg::Path(value.to_owned()),
+                    None => return None,
+                },
+            };
+            (is_path(key) && !key.contains('.')).then(|| (key.to_owned(), value))
+        });
+        with.push(parsed.ok_or_else(|| {
+            at(
+                line,
+                &format!("@{what} values look like post: featured, title: 'Hi' or compact: true"),
+            )
+        })?);
+    }
+    Ok(with)
 }
 
 /// A view name: folders and a file, separated by `.` or `/`, never `..`.
@@ -816,6 +867,17 @@ mod tests {
         );
         let problem = render("page", "@include('components.card', post)", data, &load).unwrap_err();
         assert!(problem.contains("@include values look like"), "{problem}");
+    }
+
+    #[test]
+    fn lang_prints_the_translation_escaped() {
+        // Outside a request only the shipped English is known; a missing key prints itself.
+        let source = "@lang('validation.required', field: name)|@lang('no.such')";
+        assert_eq!(
+            show(source, &[("name", &"<b>")]).unwrap(),
+            "The &lt;b&gt; field is required.|no.such"
+        );
+        assert!(show("@lang(key)", &[]).unwrap_err().contains("quoted key"));
     }
 
     #[test]

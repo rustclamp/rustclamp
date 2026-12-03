@@ -65,21 +65,78 @@ instead: a library with its own routes, views, static files, settings and tests,
 which an app adds with `Router::package` (ADR 0008). `--profile cli,service,worker`
 combines profiles (ADR 0032): one file per profile in `src/`, the union of their
 facade features, and a `main.rs` that runs the first one, or another by its
-subcommand (`serve`, `work`). Every other project gets
+subcommand (`serve`, `work`). `--features a,b` adds facade features (such as
+`postgres`, `auth`, `queue`, `mail`) to the manifest of any template or profile.
+`clamp new <project-name>` asks for the frontend (none, Vue or React), the
+profiles, the database (SQLite, Postgres or none), auth, queue and mail, runs
+the matching `clamp init`, and prints that command for docs and CI. A frontend
+picks `--vue` or `--react` instead of a profile. `--no-interaction`, or a stdin
+that is not a terminal, takes the defaults (`--profile service --features
+sqlite`) without reading input. Every other project gets
 `Procfile.dev` (`app: cargo run`) and a `cargo dev` alias for `cargo run`. `clamp dev` runs each `name: command`
 line of `Procfile.dev` at once with `[name]`-prefixed output; a command that
 fails stops the rest. All manifests depend on the RustClamp facade from crates.io as
 `rustclamp = "1"`.
 In a `--web` project, `clamp make:migration NAME` and `make:seeder NAME` add
 files that `build.rs` picks up; `make:controller`, `make:middleware`,
-`make:request` (a validated form struct) and `make:model` (a
-`#[derive(Model)]` struct) write `app/http/...` or `app/models/...`, and
+`make:request` (a validated form struct), `make:model` (a
+`#[derive(Model)]` struct) and `make:factory` (an `impl Factory` for a model)
+write `app/http/...`, `app/models/...` or `app/database/factories/...`,
+`make:policy` writes `app/policies/...` (a deny-by-default `Policy<Model>`), and
 `make:command` writes `app/console/...` (run with `cargo run -- NAME`); each adds the
 module to the map in `app/lib.rs` and prints the route, kernel or `commands` line to add.
 `NAME` is snake_case or UpperCamelCase (`PostController` becomes
 `post_controller.rs`); an existing file is never overwritten.
 Frontend starter kits are separate under `starter-kits/`. `clamp --version` prints
 the installed version, which matches the `clamp-v*` release tag.
+
+## Deploy
+
+`clamp deploy` ships a release to one Linux host over SSH with systemd, using
+the system `ssh`, `scp` and `git`/`cargo`. It needs `deploy.toml` in the
+project root (flat `key = "value"` lines):
+
+```toml
+host = "deploy@app.example.com"   # ssh destination or ~/.ssh/config alias
+path = "/srv/app"                 # releases/, shared/ and current live here
+binary = "app"                    # the Cargo binary name
+service = "app.service"
+health_url = "http://127.0.0.1:8080/health"   # fetched with curl on the host
+queue_service = "app-queue.service"           # optional
+scheduler_service = "app-scheduler.service"   # optional
+target = "x86_64-unknown-linux-gnu"           # optional cross-compile triple
+```
+
+The flow is plan → approve → apply → verify:
+
+1. **plan** refuses a dirty working tree, builds `cargo build --release`, then
+   reads from the host: the release `current` points at and its `REVISION`,
+   the key names of `shared/.env` (never values) against `.env.example`, and
+   `current/<binary> migrate:status` against `app/database/migrations/*.rs`.
+2. **approve** prints the plan and asks `[y/N]`; `--yes` skips the prompt, and
+   without a terminal the deploy refuses.
+3. **apply** uploads the binary to `releases/<YYYY_MM_DD_HHMMSS>/`, writes the
+   git revision to `REVISION`, runs `<binary> migrate` from `shared/` when
+   migrations are pending, points `current` at the new release with
+   `ln -sfn` + `mv -T` (atomic), and runs `sudo -n systemctl restart` on the
+   configured units.
+4. **verify** runs `curl -fsS` against `health_url` on the host with retries.
+   If the restart or the check fails, `current` goes back to the previous
+   release and the units restart again. Migrations are not reverted, so they
+   must stay compatible with the previous release.
+
+`--dry-run` prints every command instead of running it. Host-key checking is
+never relaxed (`BatchMode=yes`, `StrictHostKeyChecking=yes`): an unknown host
+key fails the deploy. Config values are restricted to safe characters because
+they are used in remote commands. Old releases are not pruned.
+
+The host contract: the deploy user can write `path`, the app reads its
+`.env` from `shared/` (the unit's `WorkingDirectory`) and runs
+`current/<binary>` (`ExecStart`), `sudo -n systemctl restart <units>` is allowed
+without a password, and `curl` is installed. Another target type (a container
+platform, several hosts) keeps the same four steps and output; every command
+goes through the `Runner` trait in `src/deploy.rs`, so its order is tested
+without a network.
 
 ## MCP server
 

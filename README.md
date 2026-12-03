@@ -33,6 +33,7 @@ Install the `clamp` tool and create a project:
 ```sh
 curl -fsSL https://rustclamp.com/install.sh | sh   # or: cargo install --path tooling
 clamp init my-app --web                             # also: --blank, --app, --vue, --react, --tui, --package, --profile
+# or answer a few questions instead: clamp new my-app
 cd my-app
 clamp dev
 ```
@@ -42,7 +43,10 @@ Vite+ and Tailwind 4 frontend (needs Node/npm). `--vue` and `--react` mount
 components on server-rendered pages. `--package` creates a reusable web package
 ([ADR 0008](docs/adr/0008-web-packages.md)). `--profile cli,service,worker`
 combines presets for a kind of software into one binary
-([ADR 0032](docs/adr/0032-profiles-and-recipes.md)). See [tooling/README.md](tooling/README.md)
+([ADR 0032](docs/adr/0032-profiles-and-recipes.md)), and `--features auth,queue`
+adds facade features to any of them. `clamp new my-app` asks for the frontend,
+profile, database, auth, queue and mail, then prints the `clamp init` command
+that does the same. See [tooling/README.md](tooling/README.md)
 for every command, including `clamp make:controller`, `clamp make:migration`, `clamp migrate` and
 `clamp inspect`.
 
@@ -68,16 +72,18 @@ All modules are opt-in Cargo features. Unsafe code is forbidden.
 | `uuid` | `rustclamp::uuid` | UUID v4 and v7; v7 comes from `rustclamp_core::Reference` ([ADR 0021](docs/adr/0021-reference.md)) |
 | `storage` | `rustclamp::storage` | Named file disks (`local`, `public`) that refuse paths leaving the disk |
 | `crypto` | `rustclamp::crypto` | Password hashing, encryption, SHA-256/HMAC, random bytes ([ADR 0010](docs/adr/0010-crypto.md)) |
-| `db` | `rustclamp::db` | The same as `sqlite`; with `postgres` alone the module has no SQLite in it ([ADR 0034](docs/adr/0034-postgres-behind-db.md)). Bundled SQLite: migrations, seeders, `Schema` builder, `table(..)` query builder, `Db::transaction`, `States`, `#[derive(Model)]` ([ADR 0009](docs/adr/0009-database.md), [0014](docs/adr/0014-derive-macros.md)) |
+| `db` | `rustclamp::db` | The same as `sqlite`; with `postgres` alone the module has no SQLite in it ([ADR 0034](docs/adr/0034-postgres-behind-db.md)). Bundled SQLite: migrations, seeders, `Schema` builder, `table(..)` query builder, `Db::transaction`, `States`, `#[derive(Model)]`, `Factory` ([ADR 0009](docs/adr/0009-database.md), [0014](docs/adr/0014-derive-macros.md)) |
 | `web` | `rustclamp::web` | std-only HTTP server: routing, sessions, CSRF, validation, uploads, Blade-style views, `problem+json` errors, graceful `serve_until`, `web::testing::Client` ([ADR 0007](docs/adr/0007-phase9-web-scaffold-options.md), [0012](docs/adr/0012-view-templates.md)) |
 | `auth` | `rustclamp::web::auth` | Login, roles, email verification and password reset ([ADR 0013](docs/adr/0013-auth-and-roles.md), [0016](docs/adr/0016-account-flows.md)) |
 | `mail` | `rustclamp::mail` | SMTP with STARTTLS over rustls, queued through a `mail_outbox` table ([ADR 0015](docs/adr/0015-mail.md)) |
 | `queue` | `rustclamp::queue` | Background jobs by name: `request.queue().dispatch(..)`, retries with backoff, `failed_jobs` (`queue:retry`, `queue:forget`), a `jobs` table or Redis, `queue:work` ([ADR 0019](docs/adr/0019-queue.md)) |
 | `schedule` | `rustclamp::schedule` | Scheduled tasks in UTC (`EveryMinutes`, `Hourly`, `Daily`, `Weekly`), `schedule:run` for cron, once per minute across processes ([ADR 0035](docs/adr/0035-scheduled-tasks.md)) |
 | `markdown` | `rustclamp::web::markdown` | Markdown to HTML that escapes raw HTML and unsafe links |
+| `openapi` | `Router::openapi` | OpenAPI 3.1 document of the routes, at `/openapi.json` or from `clamp inspect --openapi` |
 | `regex` | `rustclamp::web::Patterns` | `regex:NAME` validation rule with linear-time patterns ([ADR 0033](docs/adr/0033-regex-validation.md)) |
 | `events` | `rustclamp::events` | Typed events: modules contribute `ListenerDeclaration`s, run now or queued as jobs (with `queue`); inside a `Db` transaction delivery waits for the commit and a rollback drops it (`db::after_commit`) |
 | `cli` | `rustclamp::cli` | Console commands for non-web processes: modules contribute `CommandDeclaration`s, `CliCommandTarget` builds a `clap` `CommandTree` from the ones the process selected ([ADR 0024](docs/adr/0024-command-contribution-target.md)) |
+| `broadcast` | `rustclamp::broadcast` | `broadcast(channel, payload)` to browsers over WebSocket: public, `private-` and `presence-` channels authorized by an app callback, fan-out across instances through Redis pub/sub with `redis` |
 | `cache` | `rustclamp::cache` | Bounded in-process cache with LRU eviction and optional TTL |
 | `metrics` | `rustclamp::metrics` | Counters and gauges with a Prometheus text renderer; `Router::metrics` serves them |
 | `build` | `rustclamp::build` | `build.rs` helpers such as `build::database` |

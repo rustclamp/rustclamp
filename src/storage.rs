@@ -136,6 +136,17 @@ pub struct Settings {
 #[derive(Debug, Clone)]
 pub struct Storage {
     settings: Settings,
+    /// A [`fake`](Storage::fake)'s folder, removed with the last clone.
+    _temp: Option<std::sync::Arc<TempRoot>>,
+}
+
+#[derive(Debug)]
+struct TempRoot(PathBuf);
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Storage {
@@ -151,7 +162,51 @@ impl Storage {
             "config key FILESYSTEM_DISK is {}, which is not a disk",
             settings.default
         );
-        Self { settings }
+        Self {
+            settings,
+            _temp: None,
+        }
+    }
+
+    /// For tests: the `local` (default) and `public` (served at `/storage`)
+    /// disks in a new temporary folder, removed when the last clone is
+    /// dropped, like Laravel's `Storage::fake()`. Share it as router state in
+    /// place of the app's, then check files with [`Disk::exists`].
+    ///
+    /// ```
+    /// use rustclamp::storage::Storage;
+    ///
+    /// let storage = Storage::fake();
+    /// // In a test, `router.state(storage.clone())` after `App::test`.
+    /// storage.disk("public").put("avatars/1.png", b"png").unwrap();
+    /// assert!(storage.disk("public").exists("avatars/1.png"));
+    /// assert!(!storage.exists("avatars/1.png"), "local is another disk");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the folder cannot be made.
+    // shortcut: only the scaffold's two disks; take names when an app needs others.
+    pub fn fake() -> Self {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("rustclamp-fake-{}-{n}", std::process::id()));
+        fs::create_dir_all(&root).expect("a temporary folder for Storage::fake");
+        let disks = HashMap::from([
+            ("local".to_owned(), Disk::new(root.join("private"))),
+            (
+                "public".to_owned(),
+                Disk::new(root.join("public")).with_url("/storage"),
+            ),
+        ]);
+        Self {
+            _temp: Some(std::sync::Arc::new(TempRoot(root))),
+            ..Self::new(Settings {
+                default: "local".into(),
+                disks,
+                links: Vec::new(),
+            })
+        }
     }
 
     /// The disk called `name`.
@@ -229,6 +284,74 @@ impl crate::web::Request {
     }
 }
 
+/// Where [`Storage::temporary_url`] links point; route it to [`temporary_files`].
+#[cfg(all(feature = "web", feature = "crypto"))]
+pub const TEMPORARY: &str = "/storage/temporary";
+
+#[cfg(all(feature = "web", feature = "crypto"))]
+impl Storage {
+    /// A [signed](crate::web::signed) link to `path` on the default disk,
+    /// valid for `ttl`, such as a private download, served by
+    /// [`temporary_files`] at [`TEMPORARY`].
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` when `path` could leave the disk, as in [`Disk::path`].
+    pub fn temporary_url(
+        &self,
+        key: &crate::crypto::Key,
+        path: &str,
+        ttl: std::time::Duration,
+    ) -> io::Result<String> {
+        self.path(path)?;
+        let expires = std::time::SystemTime::now() + ttl;
+        Ok(crate::web::signed::url(
+            key,
+            TEMPORARY,
+            &[("path", path)],
+            Some(expires),
+        ))
+    }
+}
+
+/// The handler for [`TEMPORARY`]: checks the link's signature itself
+/// (`403`, or `410` once expired), then serves the file from the default
+/// disk, sandboxed so an uploaded page or SVG cannot run scripts.
+///
+/// ```
+/// use rustclamp::crypto::Key;
+/// use rustclamp::storage::{TEMPORARY, temporary_files};
+/// use rustclamp::web::Router;
+///
+/// let key = Key::generate();
+/// let app = Router::new().get(TEMPORARY, temporary_files(key));
+/// ```
+#[cfg(all(feature = "web", feature = "crypto"))]
+pub fn temporary_files(
+    key: crate::crypto::Key,
+) -> impl Fn(&crate::web::Request) -> crate::web::Response + Send + Sync + 'static {
+    use crate::web::{error, signed};
+    move |request| {
+        match signed::check(&key, request) {
+            Ok(()) => {}
+            Err(signed::Rejected::Invalid) => return error(403),
+            Err(signed::Rejected::Expired) => return error(410),
+        }
+        let storage = request.storage();
+        let Some(file) = request
+            .query("path")
+            .and_then(|path| storage.path(&path).ok())
+        else {
+            return error(404);
+        };
+        match fs::read(&file) {
+            Ok(body) => crate::web::Response::new(200, crate::web::content_type(&file), body)
+                .with_header("Content-Security-Policy", "sandbox"),
+            Err(_) => error(404),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +377,51 @@ mod tests {
         assert_eq!(Disk::new("x").url("a.png"), None);
         let public = Disk::new("x").with_url("/storage/");
         assert_eq!(public.url("/a.png").as_deref(), Some("/storage/a.png"));
+    }
+
+    #[cfg(all(feature = "web", feature = "crypto"))]
+    #[test]
+    fn temporary_urls_serve_private_files_until_they_expire() {
+        use crate::crypto::Key;
+        use crate::web::{Request, Router};
+        use std::time::Duration;
+
+        let storage = Storage::new(Settings {
+            default: "local".into(),
+            disks: HashMap::from([("local".into(), Disk::new(temp("temporary")))]),
+            links: Vec::new(),
+        });
+        storage.put("a/report.pdf", "secret").unwrap();
+        storage.put("other.txt", "other").unwrap();
+        let key = Key::generate();
+        let link = storage
+            .temporary_url(&key, "a/report.pdf", Duration::from_secs(60))
+            .unwrap();
+        assert!(storage.temporary_url(&key, "../x", Duration::ZERO).is_err());
+
+        let app = Router::new()
+            .reveal_forbidden()
+            .state(storage.clone())
+            .get(TEMPORARY, temporary_files(key.clone()));
+        let response = app.handle(&Request::get(&link));
+        assert_eq!(
+            (response.status, response.body.as_slice()),
+            (200, &b"secret"[..])
+        );
+        assert_eq!(response.content_type, "application/pdf");
+        assert_eq!(response.header("content-security-policy"), Some("sandbox"));
+
+        let status = |link: &str| app.handle(&Request::get(link)).status;
+        assert_eq!(status(&link.replace("a%2Freport.pdf", "other.txt")), 403);
+        assert_eq!(status(&format!("{TEMPORARY}?path=other.txt")), 403);
+        let expired = storage
+            .temporary_url(&key, "other.txt", Duration::ZERO)
+            .unwrap();
+        assert_eq!(status(&expired), 410);
+        let missing = storage
+            .temporary_url(&key, "gone.txt", Duration::from_secs(60))
+            .unwrap();
+        assert_eq!(status(&missing), 404);
     }
 
     #[test]

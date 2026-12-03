@@ -4,6 +4,44 @@
 
 ### Added
 
+- Authorization (#200): `web::auth::Policy<M>` per model (`view`, `update`,
+  `delete`, and `ability` for any other name) and named gates, both in a
+  `web::auth::Gate` shared as router state. `request.authorize("update",
+  &post)?` and `request.authorize_gate("admin")?` return `web::Forbidden`,
+  which a handler answers `403`: JSON in `json_errors` routes, the error page
+  otherwise, and still hidden as `404` unless `reveal_forbidden()` (a JSON 403
+  now stays JSON when hidden). `request.can` and `can_gate` answer as `bool`;
+  `auth::can("admin")` is the route middleware. A model without a policy, an
+  undefined gate, a missing `Gate` and guests are denied. `clamp make:policy
+  NAME` writes `app/policies/{name}_policy.rs`. The `Result` handler impl now
+  needs a `'static` error type.
+- Localization (`web::Lang`, #204): `lang/{locale}.json` files of keys to
+  text with `{name}` placeholders and `{"one", "other"}` plurals picked by
+  `count`. `Lang::load("lang")` reads them with `APP_LOCALE` as the default;
+  `lang.middleware()` picks each request's locale from the session's
+  `locale`, a `locale` cookie or `Accept-Language` (by `q`), falling back to
+  the language, the default and English. `t("key", &[...])`,
+  `t!("key", name = value)` and `@lang('key', name: user.name)` in views
+  translate; validation messages (`validation.*`) and the built-in error
+  pages (`errors.home`, `errors.reference`, `errors.{status}`, `<html lang>`)
+  go through it, with English shipped. No new dependency.
+- Testing helpers (#197): `Mailer::fake(settings)` keeps sent mail in memory
+  (`sent`, `assert_sent`, `assert_nothing_sent`; `Message` gains `to`,
+  `subject` and `text`); `Queue::fake()` takes any job name and runs nothing
+  (`pushed`, `assert_pushed`, `assert_nothing_pushed`, which also read the
+  database queue of `App::test`); `Storage::fake()` puts the `local` and
+  `public` disks in a temporary folder removed with the last clone.
+  `testing::Client::acting_as(user)` (with `auth`) logs a visitor in without
+  the login form, and `Response::assert_status` shows the body when it fails.
+- Model factories (#198): `impl Factory for Post { fn definition(n) ->
+  Attributes }` says how a valid row is built, and
+  `Post::factory().count(3).set("title", "Hello").state(published)
+  .has(Comment::factory().count(2), "post_id").create(&db)` inserts the rows
+  and their has-many children on SQLite and Postgres and reads them back.
+  `n` counts up across factories for unique values; `create_one` makes one
+  row and `raw` returns the attributes without inserting. `clamp
+  make:factory Post` writes `app/database/factories/post_factory.rs`, and
+  the web template's `app/lib.rs` has the `database::factories` module for it.
 - `Query::upsert_many(columns, rows, unique_by, update, only_if_changed)`
   (#188, #190): many rows as `insert_many` does, with `ON CONFLICT
   (unique_by) DO UPDATE SET col = excluded.col`, or `DO NOTHING` when
@@ -25,9 +63,22 @@
   columns hold. It reads that text, RFC 3339, Postgres `timestamp` and
   `timestamptz` output with any offset (`+02`, `+05:30`), a bare `date`
   (midnight UTC) and Unix seconds in an integer column.
+- `openapi` feature (#199): an OpenAPI 3.1 document read from the router.
+  `Router::openapi_json(title, version)` lists every route with its method,
+  path parameters (`{id:u64}` as an integer), the form body its
+  `Router::rules(RULES)` declare (types, formats, lengths, `in:` enums,
+  required fields, uploads as `multipart/form-data`) and problem JSON errors
+  for `json_errors` routes. `Router::openapi("/openapi.json", title, version)`
+  serves it; `cargo run -- openapi` and `clamp inspect --openapi` print it
+  (title from `APP_NAME`, version from `APP_VERSION`). No new dependency.
 
 ### Changed
 
+- Breaking: `impl IntoResponse for Result<T, E>` now needs `E: 'static`, so
+  a handler's error can be checked for `web::Forbidden` (#200).
+- `Router::state` keeps one value per type, as documented: a second value of
+  a type replaces the first (before, the first stayed), so a test can share a
+  fake in place of the app's service after `App::test`.
 - Postgres sessions run in UTC: the startup message sends `TimeZone=UTC`, so
   a bound `SystemTime` lands in a `timestamptz` column unshifted and reads back
   with `+00`. Raw SQL that relied on the server's zone (`current_date`,

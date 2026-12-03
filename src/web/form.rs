@@ -139,11 +139,9 @@ impl Request {
                 .any(|rule| matches!(rule, "file" | "image") || rule.starts_with("mimes:"));
             if is_file {
                 match self.file(name) {
-                    None if required => errors.push(message(
-                        name,
-                        "required",
-                        format!("The {label} field is required."),
-                    )),
+                    None if required => {
+                        errors.push(message(name, "required", msg("required", &label, &[])))
+                    }
                     None => {}
                     Some(file) => errors.extend(field_rules.split('|').filter_map(|rule| {
                         check_file(rule, &file, &label, name).map(|m| message(name, rule, m))
@@ -157,11 +155,7 @@ impl Request {
             let value = self.form(name).unwrap_or_default().trim().to_owned();
             if value.is_empty() {
                 if required {
-                    errors.push(message(
-                        name,
-                        "required",
-                        format!("The {label} field is required."),
-                    ));
+                    errors.push(message(name, "required", msg("required", &label, &[])));
                 }
             } else {
                 errors.extend(field_rules.split('|').filter_map(|rule| {
@@ -232,14 +226,8 @@ fn check(request: &Request, rule: &str, value: &str, label: &str, name: &str) ->
     let length = value.chars().count();
     match rule {
         "required" => None,
-        "max" => (length > limit()).then(|| {
-            format!(
-                "The {label} field must not be longer than {} characters.",
-                limit()
-            )
-        }),
-        "min" => (length < limit())
-            .then(|| format!("The {label} field must be at least {} characters.", limit())),
+        "max" => (length > limit()).then(|| msg("max", label, &[("max", &limit().to_string())])),
+        "min" => (length < limit()).then(|| msg("min", label, &[("min", &limit().to_string())])),
         "email" => {
             // ponytail: shape check only; verify by sending mail when it matters
             let valid = !value.contains(char::is_whitespace)
@@ -249,26 +237,25 @@ fn check(request: &Request, rule: &str, value: &str, label: &str, name: &str) ->
                         && !domain.starts_with('.')
                         && !domain.ends_with('.')
                 });
-            (!valid).then(|| format!("The {label} field must be a valid email address."))
+            (!valid).then(|| msg("email", label, &[]))
         }
         "integer" => value
             .parse::<i64>()
             .is_err()
-            .then(|| format!("The {label} field must be a whole number.")),
-        "url" => (!is_web_url(value)).then(|| {
-            format!("The {label} field must be a link starting with http:// or https://.")
-        }),
-        "numeric" => (!value.parse::<f64>().is_ok_and(f64::is_finite))
-            .then(|| format!("The {label} field must be a number.")),
+            .then(|| msg("integer", label, &[])),
+        "url" => (!is_web_url(value)).then(|| msg("url", label, &[])),
+        "numeric" => {
+            (!value.parse::<f64>().is_ok_and(f64::is_finite)).then(|| msg("numeric", label, &[]))
+        }
         "date" => crate::time::parse_date(value)
             .is_none()
-            .then(|| format!("The {label} field must be a valid date (YYYY-MM-DD).")),
-        "in" => (!argument.split(',').any(|allowed| allowed == value))
-            .then(|| format!("The selected {label} is invalid.")),
+            .then(|| msg("date", label, &[])),
+        "in" => {
+            (!argument.split(',').any(|allowed| allowed == value)).then(|| msg("in", label, &[]))
+        }
         "confirmed" => {
             let confirmation = request.form(&format!("{name}_confirmation"));
-            (confirmation.unwrap_or_default().trim() != value)
-                .then(|| format!("The {label} field confirmation does not match."))
+            (confirmation.unwrap_or_default().trim() != value).then(|| msg("confirmed", label, &[]))
         }
         #[cfg(feature = "db-core")]
         "unique" => {
@@ -288,7 +275,7 @@ fn check(request: &Request, rule: &str, value: &str, label: &str, name: &str) ->
             let taken = query
                 .count()
                 .unwrap_or_else(|error| panic!("rule unique for {name}: {error}"));
-            (taken > 0).then(|| format!("The {label} has already been taken."))
+            (taken > 0).then(|| msg("unique", label, &[]))
         }
         #[cfg(feature = "regex")]
         "regex" => {
@@ -300,7 +287,7 @@ fn check(request: &Request, rule: &str, value: &str, label: &str, name: &str) ->
                 .iter()
                 .find(|(key, _)| key == argument)
                 .unwrap_or_else(|| panic!("rule regex for {name}: no pattern named {argument}"));
-            (!pattern.1.is_match(value)).then(|| format!("The {label} field format is invalid."))
+            (!pattern.1.is_match(value)).then(|| msg("regex", label, &[]))
         }
         _ => panic!("unknown validation rule {rule} for {name}"),
     }
@@ -347,6 +334,13 @@ impl Patterns {
     }
 }
 
+/// The translated `validation.{rule}` message for `field`, with `args`.
+fn msg(rule: &str, field: &str, args: &[(&str, &str)]) -> String {
+    let mut all = vec![("field", field)];
+    all.extend_from_slice(args);
+    super::t(&format!("validation.{rule}"), &all)
+}
+
 /// One rule for an uploaded file. Sizes are kilobytes, as in Laravel.
 fn check_file(rule: &str, file: &UploadedFile, label: &str, name: &str) -> Option<String> {
     let (rule, argument) = rule.split_once(':').unwrap_or((rule, ""));
@@ -358,22 +352,14 @@ fn check_file(rule: &str, file: &UploadedFile, label: &str, name: &str) -> Optio
     let extension = file.extension().unwrap_or_default();
     match rule {
         "required" | "file" => None,
-        "max" => (file.size() > kilobytes() * 1024).then(|| {
-            format!(
-                "The {label} field must not be greater than {} kilobytes.",
-                kilobytes()
-            )
-        }),
-        "min" => (file.size() < kilobytes() * 1024).then(|| {
-            format!(
-                "The {label} field must be at least {} kilobytes.",
-                kilobytes()
-            )
-        }),
+        "max" => (file.size() > kilobytes() * 1024)
+            .then(|| msg("max_file", label, &[("max", &kilobytes().to_string())])),
+        "min" => (file.size() < kilobytes() * 1024)
+            .then(|| msg("min_file", label, &[("min", &kilobytes().to_string())])),
         "mimes" => (!argument
             .split(',')
             .any(|allowed| allowed.trim().eq_ignore_ascii_case(&extension)))
-        .then(|| format!("The {label} field must be a file of type: {argument}.")),
+        .then(|| msg("mimes", label, &[("values", argument)])),
         "image" => {
             // The content must match the extension: a renamed page is not an
             // image. SVG is left out on purpose: it can carry script.
@@ -385,7 +371,7 @@ fn check_file(rule: &str, file: &UploadedFile, label: &str, name: &str) -> Optio
                 "webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
                 _ => false,
             };
-            (!valid).then(|| format!("The {label} field must be an image."))
+            (!valid).then(|| msg("image", label, &[]))
         }
         _ => panic!("unknown validation rule {rule} for file field {name}"),
     }

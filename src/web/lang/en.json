@@ -1,0 +1,20 @@
+{
+  "validation.required": "The {field} field is required.",
+  "validation.max": "The {field} field must not be longer than {max} characters.",
+  "validation.min": "The {field} field must be at least {min} characters.",
+  "validation.email": "The {field} field must be a valid email address.",
+  "validation.integer": "The {field} field must be a whole number.",
+  "validation.url": "The {field} field must be a link starting with http:// or https://.",
+  "validation.numeric": "The {field} field must be a number.",
+  "validation.date": "The {field} field must be a valid date (YYYY-MM-DD).",
+  "validation.in": "The selected {field} is invalid.",
+  "validation.confirmed": "The {field} field confirmation does not match.",
+  "validation.unique": "The {field} has already been taken.",
+  "validation.regex": "The {field} field format is invalid.",
+  "validation.max_file": "The {field} field must not be greater than {max} kilobytes.",
+  "validation.min_file": "The {field} field must be at least {min} kilobytes.",
+  "validation.mimes": "The {field} field must be a file of type: {values}.",
+  "validation.image": "The {field} field must be an image.",
+  "errors.home": "Go home",
+  "errors.reference": "Reference"
+}

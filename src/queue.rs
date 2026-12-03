@@ -63,6 +63,8 @@ pub struct Queue {
     tries: u32,
     retry_after: i64,
     driver: Driver,
+    /// A [`fake`](Queue::fake) takes any job name.
+    fake: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -204,7 +206,81 @@ impl Queue {
             tries: config.get_or("QUEUE_TRIES", 3_u32).max(1),
             retry_after: config.get_or("QUEUE_RETRY_AFTER", 90),
             driver,
+            fake: false,
         })
+    }
+
+    /// For tests: a queue on its own in-memory database that takes a job of
+    /// any name and runs nothing, like Laravel's `Queue::fake()`. Share it as
+    /// router state in place of the app's, then assert on what was pushed:
+    ///
+    /// ```
+    /// use rustclamp::queue::Queue;
+    ///
+    /// let queue = Queue::fake();
+    /// // In a test, `router.state(queue.clone())` after `App::test`.
+    /// queue.assert_nothing_pushed();
+    /// queue.dispatch("thumbnail", r#"{"id":7}"#).unwrap();
+    /// queue.assert_pushed("thumbnail", |payload| payload.contains("7"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the in-memory database cannot be made.
+    pub fn fake() -> Self {
+        let config = Config::parse("DB_DATABASE=:memory:");
+        let queue = Self::new(&config, Db::open(&config), Vec::new());
+        Self {
+            fake: true,
+            ..queue.expect("an in-memory queue")
+        }
+    }
+
+    /// The jobs stored and not yet done or failed, as `(name, payload)`,
+    /// oldest first. Reads the database store, so the queue of
+    /// [`App::test`](crate::web::App::test) works too, with no fake.
+    ///
+    /// # Errors
+    ///
+    /// A database error, or [`Error::Config`] on the Redis driver.
+    pub fn pushed(&self) -> Result<Vec<(String, String)>, Error> {
+        if !matches!(self.driver, Driver::Database) {
+            return Err(Error::Config(
+                "pushed() reads the database driver only".into(),
+            ));
+        }
+        Ok(self.db.with(|sql| {
+            sql.query("SELECT name, payload FROM jobs ORDER BY id", &[], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+        })?)
+    }
+
+    /// Panics unless a job `name` whose payload matches `check` was pushed.
+    ///
+    /// # Panics
+    ///
+    /// When none matches, listing what was pushed.
+    #[track_caller]
+    pub fn assert_pushed(&self, name: &str, check: impl Fn(&str) -> bool) {
+        let pushed = self.pushed().expect("the pushed jobs");
+        assert!(
+            pushed
+                .iter()
+                .any(|(pushed, payload)| pushed == name && check(payload)),
+            "no matching {name} job was pushed; pushed: {pushed:?}"
+        );
+    }
+
+    /// Panics when any job was pushed.
+    ///
+    /// # Panics
+    ///
+    /// When one was.
+    #[track_caller]
+    pub fn assert_nothing_pushed(&self) {
+        let pushed = self.pushed().expect("the pushed jobs");
+        assert!(pushed.is_empty(), "expected no jobs, pushed: {pushed:?}");
     }
 
     /// Stores a job for `name`'s handler, to run as soon as a worker is free.
@@ -224,7 +300,7 @@ impl Queue {
     ///
     /// As [`dispatch`](Self::dispatch).
     pub fn dispatch_later(&self, name: &str, payload: &str, delay: Duration) -> Result<(), Error> {
-        if !self.handlers.contains_key(name) {
+        if !self.fake && !self.handlers.contains_key(name) {
             return Err(Error::Unknown(name.to_owned()));
         }
         self.push(name, payload, delay)

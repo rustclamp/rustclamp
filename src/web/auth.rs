@@ -18,8 +18,10 @@ use std::time::Duration;
 
 #[cfg(feature = "mail")]
 mod account;
+mod policy;
 mod token;
 
+pub use policy::{Gate, Policy, can};
 pub use token::{Principal, bearer, token_role};
 
 use super::request::State;
@@ -456,7 +458,7 @@ pub fn role(role: &'static str) -> impl Fn(&Request, Next) -> Response + Send + 
 }
 
 /// The user [`authenticate`] loaded, stored per request.
-struct CurrentUser(User);
+pub(super) struct CurrentUser(pub(super) User);
 
 impl Request {
     /// The logged-in user, when [`authenticate`] runs on this route.

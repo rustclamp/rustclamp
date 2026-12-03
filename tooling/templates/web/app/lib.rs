@@ -30,12 +30,18 @@ pub mod console {}
 /// Data the app works with (`clamp make:model NAME`).
 pub mod models {}
 
+/// Who may do what with each model (`clamp make:policy NAME`).
+pub mod policies {}
+
 /// The database: every file in `database/migrations/` (the schema, oldest
 /// first), `database/seeders/` (data for `cargo run -- db:seed`) and
 /// `database/states/` (allowed status transitions, as `database::states::*`).
 /// Adding a file is enough; `build.rs` lists them.
 pub mod database {
     include!(concat!(env!("OUT_DIR"), "/database.rs"));
+    /// How a valid row of each model is built, for seeders and tests
+    /// (`clamp make:factory Post`).
+    pub mod factories {}
 }
 
 /// Typed settings from `.env`, one file per area, like Laravel's `config/`.

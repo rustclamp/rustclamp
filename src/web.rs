@@ -33,10 +33,15 @@
 #[cfg(feature = "auth")]
 pub mod auth;
 mod form;
+mod lang;
 #[cfg(feature = "markdown")]
 pub mod markdown;
+#[cfg(feature = "openapi")]
+mod openapi;
 mod request;
 mod session;
+#[cfg(feature = "crypto")]
+pub mod signed;
 pub mod testing;
 mod throttle;
 mod upload;
@@ -58,6 +63,7 @@ use crate::log::Log;
 #[cfg(feature = "regex")]
 pub use form::Patterns;
 pub use form::{Form, Invalid};
+pub use lang::{LOCALE, Lang, locale, t};
 pub use request::{MAX_BODY, Request};
 pub use session::{COOKIE, CSRF_FIELD, Session, Sessions, csrf};
 pub use throttle::{Throttle, throttle};
@@ -82,11 +88,18 @@ struct Route {
     pattern: String,
     handler: Handler,
     body_limit: Option<usize>,
+    /// The [`Router::rules`] it declares, for the OpenAPI document.
+    #[cfg(feature = "openapi")]
+    rules: &'static [(&'static str, &'static str)],
+    /// Whether a [`Router::json_errors`] group answers its errors.
+    #[cfg(feature = "openapi")]
+    json: bool,
 }
 
 /// What a handler may return: a [`Response`], or a [`Result`] whose error is
 /// logged with the request's method and path and answered with `500`, as an
-/// uncaught exception is in Laravel. So a handler can use `?`:
+/// uncaught exception is in Laravel; a [`Forbidden`] error is answered `403`
+/// instead. So a handler can use `?`:
 ///
 /// ```
 /// use rustclamp::web::{self, Request, Response, Router};
@@ -111,10 +124,11 @@ impl IntoResponse for Response {
     }
 }
 
-impl<T: IntoResponse, E: std::fmt::Display> IntoResponse for std::result::Result<T, E> {
+impl<T: IntoResponse, E: std::fmt::Display + 'static> IntoResponse for std::result::Result<T, E> {
     fn into_response(self, request: &Request) -> Response {
         match self {
             Ok(response) => response.into_response(request),
+            Err(problem) if Forbidden::is(&problem) => error(403),
             Err(problem) => {
                 Log::error(format_args!(
                     "{} {}: {problem}",
@@ -126,7 +140,35 @@ impl<T: IntoResponse, E: std::fmt::Display> IntoResponse for std::result::Result
     }
 }
 
-/// A handler's result: any error converts with `?` and answers `500`.
+/// The error a refused request returns with `?`, such as from
+/// `Request::authorize` with the `auth` feature: the handler answers `403`,
+/// not `500`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Forbidden;
+
+impl std::fmt::Display for Forbidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("forbidden")
+    }
+}
+
+impl std::error::Error for Forbidden {}
+
+impl Forbidden {
+    /// Whether `problem` is a `Forbidden`, as is or boxed by `?`.
+    fn is(problem: &dyn std::any::Any) -> bool {
+        problem.is::<Self>()
+            || problem
+                .downcast_ref::<Box<dyn std::error::Error + Send + Sync>>()
+                .is_some_and(|boxed| boxed.is::<Self>())
+            || problem
+                .downcast_ref::<Box<dyn std::error::Error>>()
+                .is_some_and(|boxed| boxed.is::<Self>())
+    }
+}
+
+/// A handler's result: any error converts with `?` and answers `500`
+/// ([`Forbidden`] answers `403`).
 pub type Result<T = Response> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 type Middleware = Arc<dyn Fn(&Request, Next) -> Response + Send + Sync>;
 
@@ -276,13 +318,18 @@ impl Router {
             pattern: path.into(),
             handler: Box::new(move |request: &Request| handler(request).into_response(request)),
             body_limit: None,
+            #[cfg(feature = "openapi")]
+            rules: &[],
+            #[cfg(feature = "openapi")]
+            json: false,
         });
         self
     }
 
     /// Shares `value` with every handler, read with [`Request::state`], such as
     /// the app's database (`request.db()` with the `db` feature). One value
-    /// per type; add it to the router that [`serve`] runs.
+    /// per type, so a second value of a type replaces the first; add it to the
+    /// router that [`serve`] runs.
     ///
     /// ```
     /// use rustclamp::web::{Request, Response, Router};
@@ -296,7 +343,10 @@ impl Router {
     /// ```
     #[must_use]
     pub fn state<T: std::any::Any + Send + Sync>(mut self, value: T) -> Self {
-        Arc::make_mut(&mut self.state.0).push(Arc::new(value));
+        let kept = Arc::make_mut(&mut self.state.0);
+        // Replacing lets a test swap in a fake after `App::test`.
+        kept.retain(|kept| (**kept).type_id() != std::any::TypeId::of::<T>());
+        kept.push(Arc::new(value));
         self
     }
 
@@ -332,6 +382,8 @@ impl Router {
                     }
                 }),
                 body_limit: route.body_limit.or(group.body_limit),
+                #[cfg(feature = "openapi")]
+                json: route.json || json,
                 ..route
             });
         }
@@ -416,7 +468,20 @@ impl Router {
             run(&self.middleware, request, &|request| self.dispatch(request))
         } else {
             let mut request = request.clone();
-            request.state = self.state.clone();
+            request.state = if request.state.0.is_empty() {
+                self.state.clone()
+            } else {
+                // Only `testing::Client` sends state (`acting_as`); it comes first.
+                request::State(Arc::new(
+                    request
+                        .state
+                        .0
+                        .iter()
+                        .chain(self.state.0.iter())
+                        .cloned()
+                        .collect(),
+                ))
+            };
             run(&self.middleware, &request, &|request| {
                 self.dispatch(request)
             })
@@ -433,8 +498,13 @@ impl Router {
             // disguised 404 matches a real one down to its headers. Cookies
             // go: a URL that matches no route never runs session middleware,
             // so a session cookie would give the page away. A refused request
-            // never moved the session, so nothing is lost.
-            let mut hidden = self.finish(error(404));
+            // never moved the session, so nothing is lost. A JSON 403 (from a
+            // `json_errors` group) stays JSON.
+            let mut hidden = if response.content_type == "application/problem+json" {
+                problem_page(error(404))
+            } else {
+                self.finish(error(404))
+            };
             hidden.headers = response
                 .headers
                 .into_iter()
@@ -784,7 +854,8 @@ pub fn security_headers(request: &Request, next: Next) -> Response {
 /// An error page for `status`: the app's built view `errors/{status}`, else
 /// `errors/{class}xx` (such as `errors/4xx`), else a built-in page. In the
 /// app's view, `{{ status }}` and `{{ reason }}` are the code and its reason
-/// phrase, so one `4xx` view serves every client error. An error view that
+/// phrase (`errors.{status}` from [`Lang`] when the locale has it), so one
+/// `4xx` view serves every client error. An error view that
 /// fails to render is logged and the built-in page answers instead.
 ///
 /// While a request is handled, `{{ reference }}` is its
@@ -793,9 +864,10 @@ pub fn security_headers(request: &Request, next: Next) -> Response {
 pub fn error(status: u16) -> Response {
     let public = Path::new(PUBLIC);
     let reference = crate::log::reference().map(|reference| reference.to_string());
+    let reason = translated_reason(status);
     let data = Value::map(&[
         ("status", &status),
-        ("reason", &reason(status)),
+        ("reason", &reason),
         ("reference", &reference.clone().unwrap_or_default()),
     ]);
     for name in [
@@ -816,7 +888,8 @@ pub fn error(status: u16) -> Response {
     }
     match reference {
         Some(reference) if status >= 500 => {
-            page(status, &format!("Reference: <code>{reference}</code>"))
+            let label = escape(&t("errors.reference", &[]));
+            page(status, &format!("{label}: <code>{reference}</code>"))
         }
         _ => page(status, ""),
     }
@@ -828,7 +901,9 @@ fn html(status: u16, body: Vec<u8>) -> Response {
 
 /// The built-in page: status, reason, an optional trusted HTML `detail` and a link home.
 fn page(status: u16, detail: &str) -> Response {
-    let reason = reason(status);
+    let reason = escape(&translated_reason(status));
+    let home = escape(&t("errors.home", &[]));
+    let locale = escape(&locale());
     let detail = if detail.is_empty() {
         String::new()
     } else {
@@ -838,7 +913,7 @@ fn page(status: u16, detail: &str) -> Response {
         status,
         format!(
             r#"<!doctype html>
-<html lang="en">
+<html lang="{locale}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -862,12 +937,17 @@ a:hover {{ background: var(--accent-strong); }}
 a:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
 </style>
 </head>
-<body><main><p class="big">{status}</p><h1>{reason}</h1>{detail}<a href="/">Go home</a></main></body>
+<body><main><p class="big">{status}</p><h1>{reason}</h1>{detail}<a href="/">{home}</a></main></body>
 </html>
 "#
         )
         .into_bytes(),
     )
+}
+
+/// [`reason`] in the request's locale: `errors.{status}` when a translation has it.
+fn translated_reason(status: u16) -> String {
+    lang::lookup(&format!("errors.{status}"), &[]).unwrap_or_else(|| reason(status).to_owned())
 }
 
 /// The reason phrase of `status`, such as `Not Found` for `404`.
@@ -884,6 +964,7 @@ pub fn reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        410 => "Gone",
         411 => "Length Required",
         413 => "Content Too Large",
         419 => "Page Expired",
@@ -924,7 +1005,7 @@ pub fn asset(path: &str) -> Response {
 /// The `Content-Type` for a file served by [`asset`], by extension. Covers
 /// every image the `image` upload rule accepts: with `nosniff` on every
 /// response, a browser will not guess a type that is missing here.
-fn content_type(file: &Path) -> &'static str {
+pub(crate) fn content_type(file: &Path) -> &'static str {
     let extension = file
         .extension()
         .and_then(|ext| ext.to_str())
@@ -1002,6 +1083,7 @@ const BUILT_IN: &[(&str, &str)] = &[
         "Run only the queue workers (QUEUE_WORKERS, at least one)",
     ),
     ("queue:retry", "Queue failed jobs again: queue:retry ID|all"),
+    ("openapi", "Print the OpenAPI document of the routes"),
     ("queue:forget", "Delete failed jobs: queue:forget ID|all"),
     (
         "schedule:run",
@@ -1219,7 +1301,7 @@ impl App {
 
     /// Runs the console command `name` with `args` and returns its exit
     /// status: `list` (or `help`), the database commands, `user:create` with
-    /// the `auth` feature, then the app's own [`Command`]s. An unknown name
+    /// the `auth` feature, `openapi` with the `openapi` feature, then the app's own [`Command`]s. An unknown name
     /// prints a hint and returns 2.
     pub fn command(
         &self,
@@ -1238,6 +1320,8 @@ impl App {
             }
             #[cfg(feature = "auth")]
             "user:create" => self.create_user(db, args),
+            #[cfg(feature = "openapi")]
+            "openapi" => openapi::command(&self.router(config, db.clone()), config),
             #[cfg(feature = "queue")]
             "queue:work" => {
                 let workers = crate::queue::workers(config).max(1);
@@ -1329,6 +1413,7 @@ impl App {
             .filter(|(name, _)| cfg!(feature = "auth") || *name != "user:create")
             .filter(|(name, _)| cfg!(feature = "queue") || !name.starts_with("queue:"))
             .filter(|(name, _)| cfg!(feature = "schedule") || !name.starts_with("schedule:"))
+            .filter(|(name, _)| cfg!(feature = "openapi") || *name != "openapi")
             .chain(
                 self.commands
                     .iter()
