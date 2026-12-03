@@ -81,6 +81,7 @@ All modules are opt-in Cargo features. Unsafe code is forbidden.
 | `markdown` | `rustclamp::web::markdown` | Markdown to HTML that escapes raw HTML and unsafe links |
 | `regex` | `rustclamp::web::Patterns` | `regex:NAME` validation rule with linear-time patterns ([ADR 0033](docs/adr/0033-regex-validation.md)) |
 | `cli` | `rustclamp::cli` | Console commands for non-web processes: modules contribute `CommandDeclaration`s, `CliCommandTarget` builds a `clap` `CommandTree` from the ones the process selected ([ADR 0024](docs/adr/0024-command-contribution-target.md)) |
+| `broadcast` | `rustclamp::broadcast` | `broadcast(channel, payload)` to browsers over WebSocket: public, `private-` and `presence-` channels authorized by an app callback, fan-out across instances through Redis pub/sub with `redis` |
 | `cache` | `rustclamp::cache` | Bounded in-process cache with LRU eviction and optional TTL |
 | `metrics` | `rustclamp::metrics` | Counters and gauges with a Prometheus text renderer; `Router::metrics` serves them |
 | `build` | `rustclamp::build` | `build.rs` helpers such as `build::database` |

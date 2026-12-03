@@ -587,6 +587,10 @@ const WEB_TEMPLATE: &[(&str, &str)] = &[
         include_str!("../templates/web/app/resources/js/app.ts"),
     ),
     (
+        "app/resources/js/broadcast.ts",
+        include_str!("../templates/web/app/resources/js/broadcast.ts"),
+    ),
+    (
         "public/robots.txt",
         include_str!("../templates/web/public/robots.txt"),
     ),
