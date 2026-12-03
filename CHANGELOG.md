@@ -4,6 +4,16 @@
 
 ### Added
 
+- Localization (`web::Lang`, #204): `lang/{locale}.json` files of keys to
+  text with `{name}` placeholders and `{"one", "other"}` plurals picked by
+  `count`. `Lang::load("lang")` reads them with `APP_LOCALE` as the default;
+  `lang.middleware()` picks each request's locale from the session's
+  `locale`, a `locale` cookie or `Accept-Language` (by `q`), falling back to
+  the language, the default and English. `t("key", &[...])`,
+  `t!("key", name = value)` and `@lang('key', name: user.name)` in views
+  translate; validation messages (`validation.*`) and the built-in error
+  pages (`errors.home`, `errors.reference`, `errors.{status}`, `<html lang>`)
+  go through it, with English shipped. No new dependency.
 - Testing helpers (#197): `Mailer::fake(settings)` keeps sent mail in memory
   (`sent`, `assert_sent`, `assert_nothing_sent`; `Message` gains `to`,
   `subject` and `text`); `Queue::fake()` takes any job name and runs nothing
