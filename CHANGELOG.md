@@ -15,6 +15,15 @@
   undefined gate, a missing `Gate` and guests are denied. `clamp make:policy
   NAME` writes `app/policies/{name}_policy.rs`. The `Result` handler impl now
   needs a `'static` error type.
+- Model factories (#198): `impl Factory for Post { fn definition(n) ->
+  Attributes }` says how a valid row is built, and
+  `Post::factory().count(3).set("title", "Hello").state(published)
+  .has(Comment::factory().count(2), "post_id").create(&db)` inserts the rows
+  and their has-many children on SQLite and Postgres and reads them back.
+  `n` counts up across factories for unique values; `create_one` makes one
+  row and `raw` returns the attributes without inserting. `clamp
+  make:factory Post` writes `app/database/factories/post_factory.rs`, and
+  the web template's `app/lib.rs` has the `database::factories` module for it.
 - `Query::upsert_many(columns, rows, unique_by, update, only_if_changed)`
   (#188, #190): many rows as `insert_many` does, with `ON CONFLICT
   (unique_by) DO UPDATE SET col = excluded.col`, or `DO NOTHING` when
@@ -39,6 +48,8 @@
 
 ### Changed
 
+- Breaking: `impl IntoResponse for Result<T, E>` now needs `E: 'static`, so
+  a handler's error can be checked for `web::Forbidden` (#200).
 - Postgres sessions run in UTC: the startup message sends `TimeZone=UTC`, so
   a bound `SystemTime` lands in a `timestamptz` column unshifted and reads back
   with `+00`. Raw SQL that relied on the server's zone (`current_date`,

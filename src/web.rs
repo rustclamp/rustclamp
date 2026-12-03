@@ -37,6 +37,8 @@ mod form;
 pub mod markdown;
 mod request;
 mod session;
+#[cfg(feature = "crypto")]
+pub mod signed;
 pub mod testing;
 mod throttle;
 mod upload;
@@ -919,6 +921,7 @@ pub fn reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        410 => "Gone",
         411 => "Length Required",
         413 => "Content Too Large",
         419 => "Page Expired",
@@ -959,7 +962,7 @@ pub fn asset(path: &str) -> Response {
 /// The `Content-Type` for a file served by [`asset`], by extension. Covers
 /// every image the `image` upload rule accepts: with `nosniff` on every
 /// response, a browser will not guess a type that is missing here.
-fn content_type(file: &Path) -> &'static str {
+pub(crate) fn content_type(file: &Path) -> &'static str {
     let extension = file
         .extension()
         .and_then(|ext| ext.to_str())
