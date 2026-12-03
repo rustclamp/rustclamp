@@ -4,6 +4,17 @@
 
 ### Added
 
+- Authorization (#200): `web::auth::Policy<M>` per model (`view`, `update`,
+  `delete`, and `ability` for any other name) and named gates, both in a
+  `web::auth::Gate` shared as router state. `request.authorize("update",
+  &post)?` and `request.authorize_gate("admin")?` return `web::Forbidden`,
+  which a handler answers `403`: JSON in `json_errors` routes, the error page
+  otherwise, and still hidden as `404` unless `reveal_forbidden()` (a JSON 403
+  now stays JSON when hidden). `request.can` and `can_gate` answer as `bool`;
+  `auth::can("admin")` is the route middleware. A model without a policy, an
+  undefined gate, a missing `Gate` and guests are denied. `clamp make:policy
+  NAME` writes `app/policies/{name}_policy.rs`. The `Result` handler impl now
+  needs a `'static` error type.
 - Localization (`web::Lang`, #204): `lang/{locale}.json` files of keys to
   text with `{name}` placeholders and `{"one", "other"}` plurals picked by
   `count`. `Lang::load("lang")` reads them with `APP_LOCALE` as the default;
@@ -63,6 +74,8 @@
 
 ### Changed
 
+- Breaking: `impl IntoResponse for Result<T, E>` now needs `E: 'static`, so
+  a handler's error can be checked for `web::Forbidden` (#200).
 - `Router::state` keeps one value per type, as documented: a second value of
   a type replaces the first (before, the first stayed), so a test can share a
   fake in place of the app's service after `App::test`.

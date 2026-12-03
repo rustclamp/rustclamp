@@ -124,9 +124,28 @@ pub fn make(root: &Path, kind: &str, name: Option<&String>) -> Result<String, St
                     "Register it in app/lib.rs: commands: &[console::{name}::COMMAND], then `cargo run -- list`"
                 ),
             ),
+            "policy" => {
+                let stem = name.strip_suffix("_policy").unwrap_or(name);
+                let (model, policy) = (struct_name(stem), format!("{}Policy", struct_name(stem)));
+                (
+                    "app/policies",
+                    format!("{stem}_policy.rs"),
+                    policy_stub(&model, &policy, stem),
+                    Some((
+                        "policies",
+                        vec![
+                            format!("mod {stem}_policy;"),
+                            format!("pub use {stem}_policy::{policy};"),
+                        ],
+                    )),
+                    format!(
+                        "Register it (needs the `auth` feature): router.state(Gate::new().policy(crate::policies::{policy})), then request.authorize(\"update\", &{stem})?"
+                    ),
+                )
+            }
             _ => {
                 return Err(format!(
-                    "unknown make:{kind}; try make:migration, make:seeder, make:controller, make:middleware, make:request, make:model, make:factory or make:command"
+                    "unknown make:{kind}; try make:migration, make:seeder, make:controller, make:middleware, make:request, make:model, make:factory, make:policy or make:command"
                 ));
             }
         };
@@ -357,6 +376,13 @@ fn model(title: &str, name: &str) -> String {
     )
 }
 
+/// A policy for `model` that denies everything until filled in.
+fn policy_stub(model: &str, policy: &str, name: &str) -> String {
+    format!(
+        "use rustclamp::web::auth::{{Policy, User}};\n\nuse crate::models::{model};\n\n/// Who may do what with a `{model}`. Abilities not answered here are denied;\n/// `super-admin` passes and `blocked` fails before any of them runs.\npub struct {policy};\n\nimpl Policy<{model}> for {policy} {{\n    /// `request.authorize(\"update\", &{name})?`\n    fn update(&self, user: &User, {name}: &{model}) -> bool {{\n        let _ = (user, {name});\n        false\n    }}\n}}\n"
+    )
+}
+
 /// A factory for the model `title`, with no columns until filled in.
 fn factory(title: &str) -> String {
     format!(
@@ -471,6 +497,12 @@ mod tests {
         make("middleware", "EnsureAdmin").unwrap();
         make("request", "contact").unwrap();
         make("model", "Post").unwrap();
+        let made = make("policy", "PostPolicy").unwrap();
+        assert!(
+            made.contains("Gate::new().policy(crate::policies::PostPolicy)"),
+            "{made}"
+        );
+        assert!(make("policy", "post").is_err(), "never overwrites");
         let made = make("factory", "PostFactory").unwrap();
         assert!(
             made.contains("app/database/factories/post_factory.rs"),
@@ -494,12 +526,18 @@ mod tests {
             "mod contact;\n        pub use contact::ContactRequest;",
             "pub mod models {\n    mod post;\n    pub use post::Post;\n}",
             "pub mod console {\n    pub mod send_report;\n}",
+            "pub mod policies {\n    mod post_policy;\n    pub use post_policy::PostPolicy;\n}",
             "    pub mod factories {\n        pub mod post_factory;\n    }",
         ] {
             assert!(map.contains(line), "{line} in\n{map}");
         }
         assert!(read("app/http/middleware/ensure_admin.rs").contains("pub fn ensure_admin("));
         assert!(read("app/http/requests/contact.rs").contains("pub struct ContactRequest {"));
+        let policy = read("app/policies/post_policy.rs");
+        assert!(
+            policy.contains("impl Policy<Post> for PostPolicy {"),
+            "{policy}"
+        );
         let factory = read("app/database/factories/post_factory.rs");
         assert!(factory.contains("use crate::models::Post;\n"), "{factory}");
         assert!(factory.contains("impl Factory for Post {"), "{factory}");

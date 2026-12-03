@@ -47,7 +47,7 @@ tests/                           cargo test
 A request goes HTTP request → `http/kernel.rs` (global middleware, then the
 route's group) → route (`routes/`) → controller (`http/controllers/`) → response.
 `clamp make:controller posts`, `make:middleware EnsureAdmin`, `make:request contact`
-`make:model Post`, `make:factory Post` and `make:command SendReport` write the file from a stub, add it to the map in
+`make:model Post`, `make:factory Post`, `make:policy Post` and `make:command SendReport` write the file from a stub, add it to the map in
 `app/lib.rs` and print the line that routes or registers it. They never
 overwrite a file.
 
