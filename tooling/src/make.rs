@@ -226,7 +226,7 @@ fn register(lib: &str, module: &str, lines: &[String]) -> Option<String> {
     })
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_secs())
@@ -266,7 +266,7 @@ fn seconds_of(stamp: &str) -> Option<u64> {
 }
 
 /// `YYYY_MM_DD_HHMMSS` in UTC, the prefix that orders migrations.
-fn stamp(seconds: u64) -> String {
+pub(crate) fn stamp(seconds: u64) -> String {
     let (days, rest) = (seconds / 86_400, seconds % 86_400);
     // Days since 1970-01-01 to a civil date (Howard Hinnant's algorithm).
     let z = days as i64 + 719_468;
