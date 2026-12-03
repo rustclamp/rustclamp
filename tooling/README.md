@@ -89,6 +89,54 @@ module to the map in `app/lib.rs` and prints the route, kernel or `commands` lin
 Frontend starter kits are separate under `starter-kits/`. `clamp --version` prints
 the installed version, which matches the `clamp-v*` release tag.
 
+## Deploy
+
+`clamp deploy` ships a release to one Linux host over SSH with systemd, using
+the system `ssh`, `scp` and `git`/`cargo`. It needs `deploy.toml` in the
+project root (flat `key = "value"` lines):
+
+```toml
+host = "deploy@app.example.com"   # ssh destination or ~/.ssh/config alias
+path = "/srv/app"                 # releases/, shared/ and current live here
+binary = "app"                    # the Cargo binary name
+service = "app.service"
+health_url = "http://127.0.0.1:8080/health"   # fetched with curl on the host
+queue_service = "app-queue.service"           # optional
+scheduler_service = "app-scheduler.service"   # optional
+target = "x86_64-unknown-linux-gnu"           # optional cross-compile triple
+```
+
+The flow is plan → approve → apply → verify:
+
+1. **plan** refuses a dirty working tree, builds `cargo build --release`, then
+   reads from the host: the release `current` points at and its `REVISION`,
+   the key names of `shared/.env` (never values) against `.env.example`, and
+   `current/<binary> migrate:status` against `app/database/migrations/*.rs`.
+2. **approve** prints the plan and asks `[y/N]`; `--yes` skips the prompt, and
+   without a terminal the deploy refuses.
+3. **apply** uploads the binary to `releases/<YYYY_MM_DD_HHMMSS>/`, writes the
+   git revision to `REVISION`, runs `<binary> migrate` from `shared/` when
+   migrations are pending, points `current` at the new release with
+   `ln -sfn` + `mv -T` (atomic), and runs `sudo -n systemctl restart` on the
+   configured units.
+4. **verify** runs `curl -fsS` against `health_url` on the host with retries.
+   If the restart or the check fails, `current` goes back to the previous
+   release and the units restart again. Migrations are not reverted, so they
+   must stay compatible with the previous release.
+
+`--dry-run` prints every command instead of running it. Host-key checking is
+never relaxed (`BatchMode=yes`, `StrictHostKeyChecking=yes`): an unknown host
+key fails the deploy. Config values are restricted to safe characters because
+they are used in remote commands. Old releases are not pruned.
+
+The host contract: the deploy user can write `path`, the app reads its
+`.env` from `shared/` (the unit's `WorkingDirectory`) and runs
+`current/<binary>` (`ExecStart`), `sudo -n systemctl restart <units>` is allowed
+without a password, and `curl` is installed. Another target type (a container
+platform, several hosts) keeps the same four steps and output; every command
+goes through the `Runner` trait in `src/deploy.rs`, so its order is tested
+without a network.
+
 ## MCP server
 
 `clamp mcp` serves the inspection commands to an AI client as MCP tools over
