@@ -163,7 +163,7 @@ fn upgrade(
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
-    // rustls 0.23.48 deprecates ring's provider (no post-quantum key exchange); moving to aws-lc-rs is tracked in #221.
+    // rustls 0.23.48 deprecates ring's provider (no post-quantum key exchange); moving to aws-lc-rs is tracked in #223.
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
